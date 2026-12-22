@@ -326,3 +326,119 @@ tv_same:
 	movem.l	(%sp)+,%d2/%a2-%a3
 	rts
 #endif
+
+
+#if defined(TCMOTS) && defined(__mc68060__)
+| void atari_truecolor_diffw(const uint16_t* px, uint16_t* shadow, const uint32_t* pal2,
+|                            uint16_t* dst, uint32_t quads)
+| [EXPÉRIMENTAL, -DTCMOTS] atari_truecolor_diff, but what is written is what differs in COLOUR,
+| to the word: a changed pair is converted twice (new and old indices), nothing is written when
+| both give the same colours (the road's stripes swap two indices of one colour on the first
+| stage), and only one word when only one of the two pixels changes. The screen bus is 16 bits
+| wide, so a word costs about half a long there, while the second conversion runs from the
+| cache, mostly behind the previous screen writes. pal2 has one long per index, the colour in
+| both halves: a pair is a long load and a word load, no swap of the result. The shadow must
+| hold real indices (no 0xFFFF filler): video_falcon.cpp sends the rows that were spoiled
+| through atari_truecolor_diff instead. quads = groups of 4 longs, 1..65536.
+|
+| d0 new pair (indices), d4 old pair, d2 new colours, d3 old ones, then the difference.
+	.macro	DWPAIR	off
+	move.l	(%a0)+,%d0
+	cmp.l	(%a3)+,%d0
+	beq.s	9f
+	move.l	-4(%a3),%d4
+	move.l	%d0,%d2
+	move.l	%d0,-4(%a3)
+	move.l	%d4,%d3
+	swap	%d2
+	swap	%d3
+	move.l	(%a1,%d2.w*4),%d2
+	move.l	(%a1,%d3.w*4),%d3
+	move.w	2(%a1,%d0.w*4),%d2
+	move.w	2(%a1,%d4.w*4),%d3
+	eor.l	%d2,%d3
+	beq.s	9f				| other indices, same colours
+	tst.w	%d3
+	beq.s	7f				| only the left pixel
+	cmp.l	%d5,%d3
+	bcs.s	8f				| only the right pixel
+	move.l	%d2,\off(%a2)
+	bra.s	9f
+7:	swap	%d2
+	move.w	%d2,\off(%a2)
+	bra.s	9f
+8:	move.w	%d2,\off+2(%a2)
+9:
+	.endm
+	.text
+	.even
+	.globl	_atari_truecolor_diffw
+_atari_truecolor_diffw:
+	movem.l	%d2-%d5/%a2-%a3,-(%sp)		| 6 regs = 24 bytes
+	move.l	28(%sp),%a0			| px
+	move.l	32(%sp),%a3			| shadow
+	move.l	36(%sp),%a1			| pal2
+	move.l	40(%sp),%a2			| dst
+	move.l	44(%sp),%d1
+	subq.l	#1,%d1
+	move.l	#0x10000,%d5
+dw_loop:
+	DWPAIR	0
+	DWPAIR	4
+	DWPAIR	8
+	DWPAIR	12
+	lea	16(%a2),%a2
+	dbra	%d1,dw_loop
+	movem.l	(%sp)+,%d2-%d5/%a2-%a3
+	rts
+
+| void atari_truecolor_diffp(const uint16_t* px, uint16_t* shadow, const uint32_t* pal2,
+|                            uint16_t* dst, uint32_t longs, const uint32_t* old2)
+| The same after a palette change: the old colours come from old2, the palette this screen
+| buffer was last written with, and every pair is compared by colour (an unchanged index may
+| have a new colour). The sky fades of a stage change then cost what really changes, not a
+| whole screen.
+	.globl	_atari_truecolor_diffp
+_atari_truecolor_diffp:
+	movem.l	%d2-%d5/%a2-%a4,-(%sp)		| 7 regs = 28 bytes
+	move.l	32(%sp),%a0
+	move.l	36(%sp),%a3
+	move.l	40(%sp),%a1
+	move.l	44(%sp),%a2
+	move.l	48(%sp),%d1
+	move.l	52(%sp),%a4
+	subq.l	#1,%d1
+	move.l	#0x10000,%d5
+dp_loop:
+	move.l	(%a0)+,%d0
+	move.l	(%a3),%d4
+	move.l	%d0,%d2
+	move.l	%d0,(%a3)+
+	move.l	%d4,%d3
+	swap	%d2
+	swap	%d3
+	move.l	(%a1,%d2.w*4),%d2
+	move.l	(%a4,%d3.w*4),%d3
+	move.w	2(%a1,%d0.w*4),%d2
+	move.w	2(%a4,%d4.w*4),%d3
+	eor.l	%d2,%d3
+	beq.s	9f
+	tst.w	%d3
+	beq.s	7f
+	cmp.l	%d5,%d3
+	bcs.s	8f
+	move.l	%d2,(%a2)+
+	dbra	%d1,dp_loop
+	bra.s	dp_end
+7:	swap	%d2
+	move.w	%d2,(%a2)
+9:	addq.l	#4,%a2
+	dbra	%d1,dp_loop
+	bra.s	dp_end
+8:	move.w	%d2,2(%a2)
+	addq.l	#4,%a2
+	dbra	%d1,dp_loop
+dp_end:
+	movem.l	(%sp)+,%d2-%d5/%a2-%a4
+	rts
+#endif
