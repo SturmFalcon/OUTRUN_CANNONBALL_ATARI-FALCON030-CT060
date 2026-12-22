@@ -639,9 +639,11 @@ ini5
 	movem	p:(r1)+,x0
 	move	x0,x:(r0)+
 ini6
-	clr	a	#QUEUE,r0
-	move	#>4096,x0
-	do	x0,ini7			; both rings
+	; both rings (contiguous), and nothing above: X:$3EA9 up is P:$7EA9, the system's own
+	; program loader, needed by the next Dsp_ExecProg (ours or another program's)
+	clr	a	#RING,r0
+	move	#>RMASK+1+QMASK+1,x0
+	do	x0,ini7
 	move	a,x:(r0)+
 ini7
 	move	a,x:<EGT
