@@ -73,18 +73,27 @@ static void tile8_clip(uint8_t* buf, const Tile8* t, int32_t x, int32_t y, const
     }
 }
 
-void hwtiles::tile_layer8(uint8_t* buf, int page_index, int priority_draw)
+// One of the two tile layers, ready to be drawn line of tiles by line of tiles.
+struct Layer8
 {
-    const uint16_t EffPage = page[page_index];
+    struct { uint8_t right, off; int16_t x; } vis[128];     // the visible columns
+    int      nvis;
+    uint32_t page, scroll;
+    int      top;                       // first line of tiles to be seen, -7..0
+};
+
+void hwtiles::layer8_start(Layer8& l, int page_index)
+{
     uint16_t xScroll = scroll_x[page_index];
     uint16_t yScroll = scroll_y[page_index];
     if ((xScroll & 0x8000) != 0)
         xScroll = (text_ram[0xf80 + (0x40 * page_index) + 0] << 8) | text_ram[0xf80 + (0x40 * page_index) + 1];
     if ((yScroll & 0x8000) != 0)
         yScroll = (text_ram[0xf16 + (0x40 * page_index) + 0] << 8) | text_ram[0xf16 + (0x40 * page_index) + 1];
-
-    struct { uint8_t right, off; int16_t x; } vis[128];
-    int nvis = 0;
+    l.page = page[page_index];
+    l.scroll = yScroll & 0x1ff;
+    l.top = -(int)(yScroll & 7);
+    l.nvis = 0;
     for (int mx = 0; mx < 128; mx++)
     {
         int16_t xx = 8 * mx;
@@ -92,37 +101,54 @@ void hwtiles::tile_layer8(uint8_t* buf, int page_index, int priority_draw)
         if (xx < -x_clamp) xx += 1024;
         if (xx > -8 && xx < s16_width_noscale)
         {
-            vis[nvis].right = mx >= 64;
-            vis[nvis].off = (uint8_t)((2 * mx) & 0x7f);
-            vis[nvis++].x = xx;
+            l.vis[l.nvis].right = mx >= 64;
+            l.vis[l.nvis].off = (uint8_t)((2 * mx) & 0x7f);
+            l.vis[l.nvis++].x = xx;
         }
     }
+}
+
+// The low priority tiles of the line at y.
+void hwtiles::layer8_line(const Layer8& l, uint8_t* buf, int y)
+{
+    if (y >= 0 && g_tile_mask8[y] == 0) return;             // nothing to be seen of this line of tiles
     const uint32_t bank12[2] = { (uint32_t)tile_banks[0] << 12, (uint32_t)tile_banks[1] << 12 };
-    for (int my = 0; my < 64; my++)
+    const int my = ((y + l.scroll) & 0x1ff) >> 3;
+    const uint32_t rowofs = (128 * my) & 0xfff;
+    const uint8_t* half[2];
+    half[0] = tile_ram + 4096 * ((l.page >> (my < 32 ? 0 : 8)) & 0x0f) + rowofs;
+    half[1] = tile_ram + 4096 * ((l.page >> (my < 32 ? 4 : 12)) & 0x0f) + rowofs;
+    const bool inside = y >= 0 && y <= S16_HEIGHT - 8;
+    const uint32_t rows = inside ? g_tile_mask8[y] : 0;
+    uint8_t* line = buf + y * S16_WIDTH;
+    for (int k = 0; k < l.nvis; k++)
     {
-        int16_t y = 8 * my;
-        y -= yScroll & 0x1ff;
-        if (y < -288) y += 512;
-        if (!(y > -8 && y < S16_HEIGHT)) continue;
-        if (y >= 0 && g_tile_mask8[y] == 0) continue;       // nothing to be seen of this line of tiles
-        const uint32_t rowofs = (128 * my) & 0xfff;
-        const uint8_t* half[2];
-        half[0] = tile_ram + 4096 * ((EffPage >> (my < 32 ? 0 : 8)) & 0x0f) + rowofs;
-        half[1] = tile_ram + 4096 * ((EffPage >> (my < 32 ? 4 : 12)) & 0x0f) + rowofs;
-        const bool inside = y >= 0 && y <= S16_HEIGHT - 8;
-        const uint32_t rows = inside ? g_tile_mask8[y] : 0;
-        uint8_t* line = buf + y * S16_WIDTH;
-        for (int k = 0; k < nvis; k++)
-        {
-            const uint32_t Data = *(const u16_alias*)(half[vis[k].right] + vis[k].off);
-            if ((int)(Data >> 15) != priority_draw) continue;
-            const uint32_t Code = (bank12[(Data >> 12) & 1] | (Data & 0xfff)) & (NUM_TILES - 1);
-            if (Code == 0) continue;
-            const Tile8* t = tile8_get(tiles, Code, (Data >> 6) & 0x7f);
-            const int16_t x = vis[k].x;
-            if (inside && x >= 0 && x <= S16_WIDTH - 8) tile8_draw(line + x, t, rows);
-            else tile8_clip(buf, t, x, y, g_tile_draw);
-        }
+        const uint32_t Data = *(const u16_alias*)(half[l.vis[k].right] + l.vis[k].off);
+        if (Data & 0x8000) continue;
+        const uint32_t Code = (bank12[(Data >> 12) & 1] | (Data & 0xfff)) & (NUM_TILES - 1);
+        if (Code == 0) continue;
+        const Tile8* t = tile8_get(tiles, Code, (Data >> 6) & 0x7f);
+        const int16_t x = l.vis[k].x;
+        if (inside && x >= 0 && x <= S16_WIDTH - 8) tile8_draw(line + x, t, rows);
+        else tile8_clip(buf, t, x, y, g_tile_draw);
+    }
+}
+
+// Fill colours (col[y], -1 = none), layer 1, layer 0, for the rows of g_tile_draw. A few rows get
+// all three before the next ones, while they are in the data cache.
+void hwtiles::background8(uint8_t* buf, const int16_t* col)
+{
+    Layer8 back, front;
+    layer8_start(back, 1);
+    layer8_start(front, 0);
+    int filled = 0, f = front.top;
+    for (int b = back.top; b < S16_HEIGHT; b += 8)
+    {
+        const int end = b + 8 < S16_HEIGHT ? b + 8 : S16_HEIGHT;
+        for (; filled < end; filled++)
+            if (g_tile_draw[filled]) fill8(buf + filled * S16_WIDTH, PEN(col[filled] != -1 ? (uint16_t)col[filled] : 0), S16_WIDTH);
+        layer8_line(back, buf, b);
+        for (; f < S16_HEIGHT && (f + 8 <= end || end == S16_HEIGHT); f += 8) layer8_line(front, buf, f);
     }
 }
 

@@ -13,14 +13,6 @@ static inline void copy_cols8(uint8_t* d, const uint8_t* s, uint32_t m)
         }
 }
 
-static void draw_background8(uint8_t* buf, const int16_t* col)
-{
-    for (int y = 0; y < S16_HEIGHT; y++)
-        if (g_tile_draw[y]) fill8(buf + y * S16_WIDTH, PEN(col[y] != -1 ? (uint16_t)col[y] : 0), S16_WIDTH);
-    video.tile_layer->tile_layer8(buf, 1, 0);
-    video.tile_layer->tile_layer8(buf, 0, 0);
-}
-
 static void background8()
 {
     int16_t col[232];
@@ -35,7 +27,7 @@ static void background8()
 
     if (fond_still < 2)
     {
-        draw_background8(g_px8, col);
+        video.tile_layer->background8(g_px8, col);
         for (int y = 0; y < S16_HEIGHT; y++)
         {
             g_dirty[y] = COLS_ALL;
@@ -66,7 +58,7 @@ static void background8()
             g_tile_mask8[y] = (unsigned char)m;
         }
         e256_fond_drawn();
-        draw_background8(g_fond8, col);
+        video.tile_layer->background8(g_fond8, col);
         e256_fond_drawn();
         memcpy(g_tile_draw, draw, sizeof(draw));
         memcpy(g_tile_mask8, mask8, sizeof(mask8));

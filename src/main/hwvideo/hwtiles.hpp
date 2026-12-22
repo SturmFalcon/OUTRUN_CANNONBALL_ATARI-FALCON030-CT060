@@ -34,7 +34,9 @@ public:
     void render_text_layer(uint16_t*, uint8_t);
     void render_all_tiles(uint16_t*);
 #ifdef OCTETS
-    void tile_layer8(uint8_t* buf, int page_index, int priority_draw);
+    void background8(uint8_t* buf, const int16_t* col);
+    void layer8_start(struct Layer8& l, int page_index);
+    void layer8_line(const struct Layer8& l, uint8_t* buf, int y);
     void text_layer8(uint8_t* buf, int priority_draw);
 #endif
 #ifdef CIELFIXE
