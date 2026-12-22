@@ -14,3 +14,6 @@ Résultat [SIM] : 4 morceaux, 3001 pas chacun, 9,84 millions d'échantillons, 0 
 le jeu, voies gauche et droite dans l'ordre. Calcul moyen 20,6 à 22,5 ms par pas de 33,3 ms, pointes
 jusqu'à 53 ms absorbées par l'avance (2000 mots, 81 ms). Il tient encore à 28 MHz au lieu de 32 ;
 à 25 MHz un des deux morceaux essayés déborde.
+
+`ecr.cpp` (compilé comme `sim.cpp`) : vérifie que le programme n'écrit rien dans X:$3E00-$3FFF,
+où le système garde son chargeur de programmes DSP (P:$7EA9 = X:$3EA9). Résultat : 0 mot écrasé.

@@ -239,7 +239,8 @@ extern "C" void sound_isr_step()
     const uint32_t t0 = stage_now();
     const uint32_t before = g_isr_steps;
     cannonball::audio.irq_step();
-    const uint32_t dt = stage_now() - t0;
+    uint32_t dt = stage_now() - t0;
+    if ((int32_t)dt < 0) dt = 0;             // the clock was read just as its timer wrapped
     g_isr_calls++; g_isr_time += dt; if (dt > g_isr_max) g_isr_max = dt;
     (void)before;
 }
