@@ -102,7 +102,7 @@ directement dans les couleurs d'écran, un octet par point (`src/main/atari/octe
 | + couleurs numérotées par apprentissage | 8,24 | 6,96 | 15,20 | 4 960 |
 
 Exactitude [SIM] : 0 image différente sur 3 x 1500, sur 1600 images prises dans les 15 étapes (`tout.sh`),
-sur la pause et sur les textes déplacés du menu. [H] 36,4 puis 31,1 ms par image. Jamais vu sur le vrai CT60.
+sur la pause et sur les textes déplacés du menu. [H] contrôle rangée par rangée : 0 fausse sur 100 images ; 36,4 puis 31,1 ms par image. Jamais vu sur le vrai CT60.
 
 **Numérotation des couleurs** (`octets_pens.inc`) : un long d'écran porte deux des huit plans ; si deux
 couleurs qui se remplacent ne diffèrent que dans peu de paires de plans, il y a moins à écrire. `appr.c`
