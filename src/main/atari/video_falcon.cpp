@@ -75,6 +75,12 @@ static uint32_t pal2[S16_PALETTE_ENTRIES * 2];       // rgb565[], each colour in
 static uint32_t* pal2_of[3] = { 0, 0, 0 };           // the palette each screen buffer was last written with
 static bool pal2_stale[3] = { true, true, true };    // it differs from pal2
 static const uint32_t* g_old2 = 0;                   // pal2_of[] of the buffer being written if stale, else 0
+#ifdef CIELFIXE
+extern uint32_t g_dirty[232];                        // video.cpp: columns that may have changed since the last picture
+extern bool g_dirty_on;
+static uint32_t buf_dirty[3][S16_HEIGHT];            // the same, since each screen buffer was last written
+static uint32_t* g_bd = 0;                           // those of the buffer being written
+#endif
 static uint8_t sh_spoiled[3][S16_HEIGHT];
 static uint8_t* g_spoiled = 0;          // those of the buffer being written, at its first row
 static const uint16_t* g_spoiled_sh = 0;
@@ -238,6 +244,24 @@ static void convert_rows_diff(const uint16_t* src, const uint16_t* pal, uint16_t
         int row = (int)(sh - g_spoiled_sh) / S16_WIDTH;
         for (int q = 0; q < rows; q++, row++)
         {
+#ifdef CIELFIXE
+            const uint32_t cols = g_bd[row];
+            g_bd[row] = 0;
+            if (cols != 0xFFFFF && !g_spoiled[row] && !g_old2)
+            {
+                // only the runs of 16-pixel columns that were drawn on
+                for (int c = 0; c < 20; )
+                {
+                    if (!((cols >> c) & 1)) { if (!(cols >> c)) break; c++; continue; }
+                    int e = c + 1;
+                    while ((cols >> e) & 1) e++;
+                    const int x = c * 16;
+                    atari_truecolor_diffw(src + q * S16_WIDTH + x, sh + q * S16_WIDTH + x, pal2, dst + q * dst_stride + x, (e - c) * 2);
+                    c = e;
+                }
+                continue;
+            }
+#endif
             if (g_spoiled[row])
             {
                 // unknown content (0xFFFF in the copy): the whole row is written
@@ -643,6 +667,11 @@ void Render::draw_frame(uint16_t* pixels)
         pal2_of[draw_buffer] = (uint32_t*)std::malloc(sizeof(pal2));
         std::memset(sh_spoiled[draw_buffer], 1, S16_HEIGHT);
     }
+#ifdef CIELFIXE
+    for (int i = 0; i < 3; i++)
+        for (int y = 0; y < S16_HEIGHT; y++) buf_dirty[i][y] |= g_dirty_on ? g_dirty[y] : 0xFFFFF;
+    g_bd = buf_dirty[draw_buffer];
+#endif
     g_old2 = pal2_stale[draw_buffer] ? pal2_of[draw_buffer] : 0;
 #endif
     if (g_stpump_on)

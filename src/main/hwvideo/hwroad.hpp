@@ -17,6 +17,9 @@ public:
     // blocks that lie inside the RAM).  Used by the Atari port's block copies in oroad.cpp.
     uint16_t* ram_words(uint32_t adr) { return &ram[(adr >> 1) & 0x7FF]; }
     uint16_t read_road_control();
+#ifdef CIELFIXE
+    void background_colours(int16_t* col);      // colour index of the fill of every row, -1 = none
+#endif
     void compute_cover(unsigned char* cover);   // rows render_foreground_lores() overwrites completely
     void write_road_control(const uint8_t);
     void (HWRoad::*render_background)(uint16_t*);

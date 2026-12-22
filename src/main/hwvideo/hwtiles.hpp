@@ -33,6 +33,10 @@ public:
     void render_tile_layer(uint16_t*, uint8_t, uint8_t);
     void render_text_layer(uint16_t*, uint8_t);
     void render_all_tiles(uint16_t*);
+#ifdef CIELFIXE
+    uint32_t gen;                       // changes with the tiles or the tile map
+    void background_key(uint32_t* k);   // 6 longs: equal keys, same pixels in both tile layers
+#endif
 
 private:
     int16_t x_clamp;

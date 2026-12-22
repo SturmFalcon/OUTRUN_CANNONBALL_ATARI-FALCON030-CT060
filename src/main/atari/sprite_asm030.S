@@ -146,6 +146,9 @@ rows_loop:
 	tst.l	_atari_sr+R_DEC
 	beq.s	1f
 #ifndef SPR_SPAN11
+#ifdef CIELFIXE
+	bra	span_row			| 1:1 too: that is where the drawn columns are recorded
+#endif
 	cmp.w	#0x200,%d3
 	bne	span_row			| any zoom but 1:1: screen pixel by screen pixel
 #else
@@ -704,6 +707,28 @@ span_row:
 8:	adda.l	%d0,%a2				| first pixel drawn
 	move.l	%d6,%d7
 	subq.l	#1,%d7
+#ifdef CIELFIXE
+	| g_touch[row] |= the 16-pixel columns from the first to the last pixel drawn
+	move.l	%a2,%d4
+	sub.l	_atari_sr+R_ROW,%d4		| byte offset of the first pixel in the row
+	move.l	%d7,%d0
+	add.l	%d0,%d0
+	move.l	%a6,%d5
+	bpl.s	1f
+	sub.l	%d0,%d4				| leftwards: the first drawn is the right end
+1:	add.l	%d4,%d0				| d4 left end, d0 right end
+	lsr.l	#5,%d4
+	lsr.l	#5,%d0
+	moveq	#-1,%d5
+	lsl.l	%d4,%d5
+	moveq	#-2,%d6
+	lsl.l	%d0,%d6
+	not.l	%d6
+	and.l	%d6,%d5
+	move.l	_atari_sr+R_Y,%d0
+	lea	_g_touch,%a1
+	or.l	%d5,(%a1,%d0.l*4)
+#endif
 	move.l	_atari_sr+R_ADDR,%d0
 	asl.l	#3,%d0
 	move.l	_atari_sr+R_DEC,%a1

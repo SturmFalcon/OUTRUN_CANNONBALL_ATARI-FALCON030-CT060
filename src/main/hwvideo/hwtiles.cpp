@@ -103,6 +103,9 @@ static void tdec_row(const uint32_t* tiles, uint32_t i)
 
 hwtiles::hwtiles(void)
 {
+#ifdef CIELFIXE
+    gen = 0;
+#endif
     for (int i = 0; i < 2; i++)
         tile_banks[i] = i;
 
@@ -169,10 +172,29 @@ void hwtiles::init(uint8_t* src_tiles, const bool hires)
     }
 }
 
+#ifdef CIELFIXE
+void hwtiles::background_key(uint32_t* k)
+{
+    for (int p = 0; p < 2; p++)
+    {
+        uint16_t xs = scroll_x[p], ys = scroll_y[p];
+        if ((xs & 0x8000) != 0) xs = (text_ram[0xf80 + (0x40 * p) + 0] << 8) | text_ram[0xf80 + (0x40 * p) + 1];
+        if ((ys & 0x8000) != 0) ys = (text_ram[0xf16 + (0x40 * p) + 0] << 8) | text_ram[0xf16 + (0x40 * p) + 1];
+        k[p * 2] = ((uint32_t)xs << 16) | ys;
+        k[p * 2 + 1] = page[p];
+    }
+    k[4] = gen;
+    k[5] = ((uint32_t)(uint16_t)x_clamp << 16) | ((uint32_t)tile_banks[0] << 8) | tile_banks[1];
+}
+#endif
+
 // Patch Tileset with new data
 void hwtiles::patch_tiles(RomLoader* patch)
 {
     memcpy(tiles_backup, tiles, TILES_LENGTH * sizeof(uint32_t));
+#ifdef CIELFIXE
+    gen++;
+#endif
 
     for (uint32_t i = 0; i < patch->length;)
     {
@@ -197,6 +219,9 @@ void hwtiles::patch_tiles(RomLoader* patch)
 
 void hwtiles::restore_tiles()
 {
+#ifdef CIELFIXE
+    gen++;
+#endif
 #ifdef TILE_DEC
     if (tdec)
         for (int i = 0; i < TILES_LENGTH; i++)
@@ -215,6 +240,9 @@ void hwtiles::set_text_glyph(uint8_t code, const uint32_t* rows)
     for (int r = 0; r < 8; r++)
     {
         tiles[first + r] = rows[r];
+#ifdef CIELFIXE
+        gen++;
+#endif
 #ifdef TILE_DEC
         if (tdec) tdec_row(tiles, first + r);
 #endif
@@ -278,6 +306,9 @@ void hwtiles::render_all_tiles(uint16_t* buf)
 // 8x8 tiles are drawn by atari_tile8 (atari/tile_asm.S).  Same visibility limits and same output as
 // the generic versions below.
 // ------------------------------------------------------------------------------------------------
+#ifdef CIELFIXE
+extern "C" uint32_t g_touch[232];   // video.cpp: 16-pixel columns drawn over the background, per row
+#endif
 extern "C" void atari_tile8(uint16_t* buf, const uint32_t* tile, uint32_t palette, uint32_t stride_bytes);
 #include "atari/options.hpp"   // g_row_mask8: which rows of a tile are drawn (vscale option)
 extern "C" uint32_t atari_tile_decode(uint32_t mx, int32_t base_l, int32_t base_r, const uint8_t* tile_ram,
@@ -480,6 +511,9 @@ void hwtiles::render_text_layer(uint16_t* buf, uint8_t priority_draw)
     {
         int y = 8 * my;
         uint32_t ti = (uint32_t)my * 128 + 2 * 24;
+#ifdef CIELFIXE
+        uint32_t cells = 0;             // 16-pixel columns this row of characters touches
+#endif
 
         for (int mx = 24; mx < 64; mx++, ti += 2)
         {
@@ -495,6 +529,9 @@ void hwtiles::render_text_layer(uint16_t* buf, uint8_t priority_draw)
                 continue;
 
             int x = 8 * mx - 192;
+#ifdef CIELFIXE
+            cells |= 1u << (x >> 4);
+#endif
 
 #ifndef LOWRES
             const bool scrolled = my >= g_text_scroll_top && my <= g_text_scroll_bot && g_text_scroll_top >= 0;
@@ -533,6 +570,9 @@ void hwtiles::render_text_layer(uint16_t* buf, uint8_t priority_draw)
                 (this->*render8x8_tile_mask_clip)(buf, Code, x + config.s16_x_off, y, Colour, 3, 0, TILEMAP_COLOUR_OFFSET);
 #endif
         }
+#ifdef CIELFIXE
+        if (cells) for (int r = 0; r < 8; r++) g_touch[y + r] |= cells;
+#endif
     }
 }
 

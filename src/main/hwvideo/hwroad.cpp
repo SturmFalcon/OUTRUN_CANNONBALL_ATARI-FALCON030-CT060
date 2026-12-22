@@ -237,6 +237,23 @@ void HWRoad::compute_cover(unsigned char* cover)
     }
 }
 
+#ifdef CIELFIXE
+// The colour render_background_lores() fills each row with (same choice, row by row).
+void HWRoad::background_colours(int16_t* col)
+{
+    const uint16_t* roadram = ramBuff;
+    const int control = road_control & 3;
+    const uint16_t* a = roadram + (control >= 2 ? 0x100 : 0);       // road looked at first
+    const uint16_t* b = control == 1 ? roadram + 0x100 : control == 2 ? roadram : 0;
+    for (int y = 0; y < S16_HEIGHT; y++)
+    {
+        uint32_t d = a[y];
+        if (!(d & 0x800) && b) d = b[y];
+        col[y] = (d & 0x800) ? (int16_t)((d & 0x7f) | color_offset3) : (int16_t)-1;
+    }
+}
+#endif
+
 uint16_t HWRoad::read_road_control()
 {
     // Swap the halves of the road RAM by exchanging the pointers (same result as copying).
