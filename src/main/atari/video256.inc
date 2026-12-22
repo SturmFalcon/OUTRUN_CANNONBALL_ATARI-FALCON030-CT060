@@ -27,6 +27,7 @@ static uint8_t  pen[E256_ENTRIES];              // entry -> pen
 static uint8_t* pen_of = 0;                     // colour -> pen (65536)
 static uint16_t pen_rgb[256];
 static bool     pen_used[256];
+static int      pens = 0;                       // how many are used
 static uint32_t pen_pic[256];                   // picture it was given in
 static uint32_t pic = 1, pen_ver = 1;
 
@@ -41,6 +42,7 @@ static struct Buf
 static Buf* cur = 0;
 static bool stale = false;                      // pens changed since cur was drawn
 static bool recoloured = false;                 // ... for an entry it may show
+static bool drawing = false;                    // between e256_begin and e256_end
 static uint8_t* scr = 0;
 static int row_bytes = 0;
 static uint8_t rev[256];
@@ -78,6 +80,7 @@ static void load(int p, uint16_t c)
 static void give(int p, uint16_t c)
 {
     pen_used[p] = true;
+    pens++;
     pen_rgb[p] = c;
     pen_pic[p] = pic;
     pen_of[c] = (uint8_t)p;
@@ -86,33 +89,61 @@ static void give(int p, uint16_t c)
 
 static uint16_t colour(uint32_t e) { return e < 0x2000 ? rgb[e] : extra[e - 0x2000]; }
 
+// Which pens does each buffer show? Rows are read into mark[] (one byte per entry), then turned
+// into shows[]. A buffer keeps its answer until it is drawn again.
+static uint8_t* mark = 0;                       // 65536: 0xFFFF (unknown) needs no test
+static bool     shows[3][256];
+static bool     known[3];
+static int      scan_buf = -1, scan_row = 0;
+static uint32_t gc_pic = 0;                     // picture of the last collection
+
+static void scan(int i, int rows)
+{
+    if (scan_buf != i) { scan_buf = i; scan_row = 0; std::memset(mark, 0, E256_ENTRIES); }
+    if (rows > S16_HEIGHT - scan_row) rows = S16_HEIGHT - scan_row;
+    const uint16_t* s = buf[i].sh + scan_row * S16_WIDTH;
+    for (int k = rows * S16_WIDTH / 4; k > 0; k--) { mark[*s++] = 1; mark[*s++] = 1; mark[*s++] = 1; mark[*s++] = 1; }
+    scan_row += rows;
+    if (scan_row < S16_HEIGHT) return;
+    std::memset(shows[i], 0, sizeof(shows[i]));
+    for (int e = 0; e < E256_ENTRIES; e++)
+        if (mark[e])
+        {
+            shows[i][buf[i].pen[e]] = true;
+            if (drawing && &buf[i] == cur) shows[i][pen[e]] = true;     // rows already done use the new pens
+        }
+    known[i] = !drawing || &buf[i] != cur;
+    scan_buf = -1;
+}
+
 // Takes back the pens no screen buffer shows and this picture has not been given.
 static void collect()
 {
     bool keep[256];
-    std::memset(keep, 0, sizeof(keep));
-    for (int i = 0; i < 3; i++)
-    {
-        const uint16_t* s = buf[i].sh;
-        for (int k = 0; k < S16_WIDTH * S16_HEIGHT; k++)
-            if (s[k] != 0xffff)
-            {
-                keep[buf[i].pen[s[k]]] = true;
-                if (&buf[i] == cur) keep[pen[s[k]]] = true;     // rows already done use the new pens
-            }
-    }
+    for (int i = 0; i < 3; i++) if (!known[i]) scan(i, S16_HEIGHT);
+    for (int p = 0; p < 256; p++) keep[p] = shows[0][p] || shows[1][p] || shows[2][p];
     keep[0] = keep[NONE] = true;
     for (int i = 0; i < 3; i++) if (extra[i] || !i) keep[pen[0x2000 + i]] = true;
     for (int p = 0; p < 256; p++)
         if (pen_used[p] && !keep[p] && pen_pic[p] != pic)
         {
             pen_used[p] = false;
+            pens--;
             pen_of[pen_rgb[p]] = NONE;
         }
         else keep[p] = true;
     for (int e = 0; e < E256_ENTRIES; e++) if (!keep[pen[e]]) pen[e] = NONE;
     pen_ver++;
-    g_e256_gc++;
+    gc_pic = pic;
+}
+
+// Called again and again while the game waits: the pens are sorted out before they run short,
+// a few rows at a time, so that no picture has to stop for it.
+void e256_idle()
+{
+    if (!g_e256 || drawing || pens < 176 || pic - gc_pic < 8) return;
+    for (int i = 0; i < 3; i++) if (!known[i]) { scan(i, 4); return; }
+    collect();
 }
 
 static void need_pen(uint32_t e)
@@ -125,7 +156,7 @@ static void need_pen(uint32_t e)
         for (int turn = 0; turn < 2 && p == NONE; turn++)
         {
             for (int i = 1; i < NONE; i++) if (!pen_used[i]) { p = i; break; }
-            if (p == NONE && !turn) collect();
+            if (p == NONE && !turn) { collect(); g_e256_gc++; }
         }
         if (p == NONE)
         {
@@ -175,6 +206,9 @@ void e256_begin(int i, uint8_t* screen)
     recol[i] = false;
     scr = screen;
     pic++;
+    drawing = true;
+    known[i] = false;
+    if (scan_buf == i) scan_buf = -1;
 }
 
 void e256_row(const uint16_t* px, int row, uint32_t cols)
@@ -212,6 +246,7 @@ void e256_row(const uint16_t* px, int row, uint32_t cols)
 
 void e256_end()
 {
+    drawing = false;
     if (cur->ver != pen_ver) { std::memcpy(cur->pen, pen, sizeof(pen)); cur->ver = pen_ver; }
 }
 
@@ -254,7 +289,8 @@ bool e256_init(const uint16_t* palette, int stride, int lines)
     if (stride != 320 || V16(0x8210) != 320 || V16(0x8282) != 0xc6 || V16(0x8288) != 0x2ac || V16(0x828a) != 0x91) return false;
 #endif
     (void)lines;
-    pen_of = (uint8_t*)std::malloc(65536);
+    pen_of = (uint8_t*)std::malloc(65536 * 2);
+    mark = pen_of + 65536;
     if (!pen_of) return false;
     for (int i = 0; i < 3; i++)
     {

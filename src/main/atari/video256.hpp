@@ -25,6 +25,7 @@ void e256_forget(int buffer);                                   // (its content 
 void e256_row(const uint16_t* px, int row, uint32_t cols);
 void e256_end();                                                // ... last
 
+void e256_idle();           // while the game waits: sorts the colours out ahead of need
 void e256_vbl();            // from the VBL routine: loads the colours the next pictures need
 extern uint32_t g_e256_gc, g_e256_short, g_e256_pens, g_e256_groups;   // test aid
 bool e256_check(const uint16_t* px, int row, const uint8_t* screen);   // test aid: the row shows exactly px
