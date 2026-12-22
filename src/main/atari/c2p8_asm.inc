@@ -1,0 +1,144 @@
+/***************************************************************************
+    [EXPÉRIMENTAL, -DECR256] 256-colour screen (8 bitplanes), video256.inc.
+    Copyright (c) port authors. See license.txt for more details.
+***************************************************************************/
+#ifdef ECR256
+| uint32_t atari_c2p8_row(const uint16_t* px, uint16_t* shadow, const uint8_t* pen, uint8_t* dst, uint32_t groups, long copy)
+| One row, 16 pixels (8 colour index longs, 16 screen bytes) at a time. A group equal to `shadow`
+| (what dst shows already) is skipped; another one is copied there, its pens looked up, turned
+| into 8 plane words = four longs; those that differ from the copy of the screen at dst + copy
+| (fast RAM) are written: many index changes do not change the colour.
+| A pen's bits are in the order the merges leave the planes in: screen colour = bits of the pen
+| reversed (video256.inc loads the palette accordingly), which saves the last exchanges. The
+| pixels are also picked in the order that needs only four merge steps instead of five.
+| Pen 255 = index without a pen yet: the group is left alone (shadow and screen) and the number of
+| groups still to do, this one included, is returned. 0 = the whole row is done.
+	.macro	LOAD4 ra,rb,b			| pixels b, b+8, b+2, b+10 in ra; the same + 1 in rb
+	move.w	(\b)*2(%a0),%a5
+	move.w	(\b+1)*2(%a0),%a6
+	moveq	#0,\ra
+	moveq	#0,\rb
+	move.b	(%a1,%a5.l),\ra
+	move.b	(%a1,%a6.l),\rb
+	.irp	o,8,2,10
+	move.w	(\b+\o)*2(%a0),%a5
+	move.w	(\b+\o+1)*2(%a0),%a6
+	lsl.l	#8,\ra
+	lsl.l	#8,\rb
+	move.b	(%a1,%a5.l),\ra
+	move.b	(%a1,%a6.l),\rb
+	.endr
+	.endm
+	.macro	MERGE2 a,b,c,d,s,m		| two merges at once: a with b, c with d
+	move.l	\b,%d4
+	move.l	\d,%d5
+	lsr.l	#\s,%d4
+	lsr.l	#\s,%d5
+	eor.l	\a,%d4
+	eor.l	\c,%d5
+	and.l	\m,%d4
+	and.l	\m,%d5
+	eor.l	%d4,\a
+	eor.l	%d5,\c
+	lsl.l	#\s,%d4
+	lsl.l	#\s,%d5
+	eor.l	%d4,\b
+	eor.l	%d5,\d
+	.endm
+	.text
+	.even
+	.globl	_atari_c2p8_row
+_atari_c2p8_row:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)		| 11 regs = 44 bytes
+	move.l	48(%sp),%a0			| px
+	move.l	52(%sp),%a3			| shadow
+	move.l	56(%sp),%a1			| pen
+	move.l	60(%sp),%a2			| dst
+	move.l	64(%sp),%d0			| groups
+	lsl.l	#5,%d0
+	lea	(%a0,%d0.l),%a4			| end of px
+	move.l	#0x55555555,%d6
+	move.l	#0x33333333,%d7
+	bra.s	c8_loop
+	.balign	8
+c8_skip:
+	lea	32(%a0),%a0
+	lea	32(%a3),%a3
+	lea	16(%a2),%a2
+	cmp.l	%a4,%a0
+	bcc.w	c8_done
+c8_loop:
+	move.l	(%a0),%d0
+	move.l	4(%a0),%d1
+	cmp.l	(%a3),%d0
+	bne.s	c8_conv
+	move.l	8(%a0),%d2
+	cmp.l	4(%a3),%d1
+	bne.s	c8_conv
+	move.l	12(%a0),%d3
+	cmp.l	8(%a3),%d2
+	bne.s	c8_conv
+	move.l	16(%a0),%d0
+	cmp.l	12(%a3),%d3
+	bne.s	c8_conv
+	move.l	20(%a0),%d1
+	cmp.l	16(%a3),%d0
+	bne.s	c8_conv
+	move.l	24(%a0),%d2
+	cmp.l	20(%a3),%d1
+	bne.s	c8_conv
+	move.l	28(%a0),%d3
+	cmp.l	24(%a3),%d2
+	bne.s	c8_conv
+	cmp.l	28(%a3),%d3
+	beq.s	c8_skip
+c8_conv:
+	LOAD4	%d0,%d1,0
+	LOAD4	%d2,%d3,4
+	MERGE2	%d0,%d2,%d1,%d3,4,#0x0f0f0f0f
+	MERGE2	%d0,%d1,%d2,%d3,1,%d6
+	swap	%d1
+	swap	%d3
+	move.w	%d0,%d4
+	move.w	%d2,%d5
+	move.w	%d1,%d0
+	move.w	%d3,%d2
+	move.w	%d4,%d1
+	move.w	%d5,%d3
+	swap	%d1
+	swap	%d3
+	MERGE2	%d0,%d1,%d2,%d3,2,%d7
+	move.l	%d0,%d4				| a pixel with its eight bits set = no pen
+	move.l	%d2,%d5
+	and.l	%d1,%d4
+	and.l	%d3,%d5
+	and.l	%d5,%d4
+	move.l	%d4,%d5
+	swap	%d5
+	and.w	%d5,%d4
+	bne.s	c8_nopen
+	move.l	68(%sp),%a5			| the planar copy, relative to dst
+	.irp	r,%d0,%d1,%d2,%d3
+	move.l	(%a0)+,%d4
+	move.l	(%a0)+,%d5
+	cmp.l	(%a2,%a5.l),\r			| only the longs that differ go to the screen
+	beq.s	1f
+	move.l	\r,(%a2,%a5.l)
+	move.l	\r,(%a2)
+1:	move.l	%d4,(%a3)+
+	addq.l	#4,%a2
+	move.l	%d5,(%a3)+
+	.endr
+	cmp.l	%a4,%a0
+	bcs.w	c8_loop
+c8_done:
+	moveq	#0,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+c8_nopen:
+	move.l	%a4,%d0
+	sub.l	%a0,%d0
+	lsr.l	#5,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+#endif

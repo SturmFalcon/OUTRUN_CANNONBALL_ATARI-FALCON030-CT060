@@ -442,3 +442,7 @@ dp_end:
 	movem.l	(%sp)+,%d2-%d5/%a2-%a4
 	rts
 #endif
+
+#ifdef ECR256
+#include "c2p8_asm.inc"
+#endif

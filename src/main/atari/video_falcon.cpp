@@ -20,6 +20,9 @@
 #include "atari/video.hpp"
 #include "atari/screenshot.hpp"
 #include "atari/vsync.hpp"
+#ifdef ECR256
+#include "atari/video256.hpp"
+#endif
 
 extern "C" void atari_truecolor(const uint16_t* px, const uint16_t* pal, uint16_t* dst, uint32_t blocks4);
 #include "atari/options.hpp"
@@ -114,20 +117,26 @@ uint32_t g_st_prev = 0, g_st_blk16 = 0, g_st_runs = 0, g_st_uni = 0, g_st_tiles 
 // 200 Hz clock over half-second windows, written in the top-left corner straight into the screen
 // (3x5 digits at 2x, white on black). The shadow copy of that corner is spoiled so the next
 // conversion repaints it whatever the picture under it.
-static void draw_fps_osd(uint16_t* dst, int stride, uint16_t* sh)
+static const uint8_t DIG[11][5] = {
+    {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
+    {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7},{0,0,0,0,2} };
+static int fps_digits(int d[4])     // counts one picture; digits to show (10 = the point)
 {
-    static const uint8_t DIG[11][5] = {
-        {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
-        {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7},{0,0,0,0,2} };
     static uint32_t t0 = 0, n = 0, fps_x10 = 0;
     const uint32_t now = *(volatile uint32_t*)0x4BAL;
     n++;
     if (t0 == 0) t0 = now;
     else if (now - t0 >= 100) { fps_x10 = n * 2000 / (now - t0); n = 0; t0 = now; }
-    int d[4], k = 0;
+    int k = 0;
     const uint32_t v = fps_x10 > 999 ? 999 : fps_x10;
     if (v >= 100) d[k++] = v / 100;
     d[k++] = (v / 10) % 10; d[k++] = 10; d[k++] = v % 10;
+    return k;
+}
+static void draw_fps_osd(uint16_t* dst, int stride, uint16_t* sh)
+{
+    int d[4];
+    const int k = fps_digits(d);
     const int X0 = 2, Y0 = 2, W = k * 8 + 2, H = 14;
     for (int y = 0; y < H; y++)
     {
@@ -329,7 +338,11 @@ namespace pause_font
 // so there is no risk of a thin 1px line being lost to scaling/rounding).
 static void blit_pause_glyph(uint16_t* dst, int stride, int x0, int y0, const uint8_t* glyph)
 {
+#ifdef ECR256
+    const uint16_t ON = g_e256 ? E256_YELLOW : 0xFFE0, OFF = g_e256 ? E256_BLACK : 0x0000;
+#else
     const uint16_t ON = 0xFFE0, OFF = 0x0000;
+#endif
     const int SCALE = 4;
     // Solid yellow backing box first (2px margin), so the glyph reads as a filled block even if
     // the "on" bit pattern is sparse in places.
@@ -356,6 +369,15 @@ static void blit_pause_glyph(uint16_t* dst, int stride, int x0, int y0, const ui
 // unmistakable even if the text drawn on top of it has a problem.
 static void darken_screen(uint16_t* dst, int stride)
 {
+#ifdef ECR256
+    if (g_e256)
+    {
+        // indices, not colours: every other pixel black
+        for (int y = 0; y < S16_HEIGHT; y++)
+            for (int x = (y & 1); x < 320; x += 2) dst[y * stride + x] = E256_BLACK;
+        return;
+    }
+#endif
     for (int y = 0; y < S16_HEIGHT; y++)
     {
         uint16_t* row = dst + y * stride;
@@ -516,6 +538,9 @@ bool Render::init(int in_src_width, int in_src_height, int /*scale*/, int /*vide
     }
 #endif
     VsetScreen(-1L, (long)screen_buffer[0], (short)3, mode);
+#ifdef ECR256
+    if (mon == 2) e256_init(rgb565, fal_stride, fal_lines);   // else, or if refused: the 16-bit screen
+#endif
     return true;
 }
 
@@ -530,6 +555,9 @@ void Render::disable()
     // boot rather than at quit - that version restored a *guessed* mode read at the wrong time,
     // not the one actually saved at the top of init() before anything changes the display, which
     // is what this version does; confirm on both CPU targets before assuming this is airtight.
+#ifdef ECR256
+    e256_quit();
+#endif
     if (saved_physbase)
         VsetScreen(-1L, (long)saved_physbase, (short)3, saved_mode);
 }
@@ -560,6 +588,10 @@ void Render::convert_palette(uint32_t adr, uint32_t r1, uint32_t g1, uint32_t b1
 #ifdef TCMOTS
     pal2[adr] = ((uint32_t)n0 << 16) | n0;
     pal2[adr + S16_PALETTE_ENTRIES] = ((uint32_t)n1 << 16) | n1;
+#endif
+#ifdef ECR256
+    if (rgb565[adr] != n0) e256_colour(adr, n0);
+    if (rgb565[adr + S16_PALETTE_ENTRIES] != n1) e256_colour(adr + S16_PALETTE_ENTRIES, n1);
 #endif
     rgb565[adr] = n0;
     rgb565[adr + S16_PALETTE_ENTRIES] = n1;
@@ -621,8 +653,91 @@ void Render::flip_screen_base()
         vsync_queue(screen_buffer[back_buffer], g_present_vbl, g_vsync_idle);
         return;
     }
+#ifdef ECR256
+    if (g_e256) e256_vbl();     // no VBL routine in this mode
+#endif
     VsetScreen(-1L, (long)screen_buffer[back_buffer], (short)-1, (short)-1);
 }
+
+#ifdef ECR256
+// The same picture on the 256-colour screen (video256.hpp). The counter and the captions are
+// put over a copy of the rows, as colour indices.
+static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int stride, int lines, const uint16_t* pal)
+{
+    uint8_t* dst = screen + ((lines - S16_HEIGHT) / 2) * stride;
+#ifdef STAGEPROF
+    const uint32_t tcv = PERF_NOW();
+#endif
+    e256_begin(buffer, dst);
+    static uint16_t* over = 0;      // the picture with a caption
+    if (pause_engine || g_quit_confirm)
+    {
+        if (!over) over = (uint16_t*)std::malloc(S16_WIDTH * S16_HEIGHT * 2);
+        for (int r = 0; r < S16_HEIGHT; r++) std::memcpy(over + r * S16_WIDTH, pixels + g_row_src[r] * S16_WIDTH, S16_WIDTH * 2);
+        if (pause_engine) draw_pause_text(over, S16_WIDTH);
+        if (g_quit_confirm) draw_quit_confirm(over, S16_WIDTH);
+    }
+#if defined(FPS_OSD) || defined(BENCH_N)
+    int d[4];
+    const int k = fps_digits(d);
+#endif
+    for (int r = 0; r < S16_HEIGHT; r++)
+    {
+        const uint16_t* px = (pause_engine || g_quit_confirm) ? over + r * S16_WIDTH : pixels + g_row_src[r] * S16_WIDTH;
+        uint32_t cols = (pause_engine || g_quit_confirm || g_row_reduced) ? 0xFFFFF : 0;
+#if defined(FPS_OSD) || defined(BENCH_N)
+        if (r >= 2 && r < 16)
+        {
+            static uint16_t line[S16_WIDTH];
+            std::memcpy(line, px, sizeof(line));
+            for (int x = 0; x < k * 8 + 2; x++) line[2 + x] = E256_BLACK;
+            const int y = r - 4;
+            if (y >= 0 && y < 10)
+                for (int c = 0; c < k; c++)
+                    for (int b = 0; b < 3; b++)
+                        if (DIG[d[c]][y >> 1] & (4 >> b)) line[4 + c * 8 + b * 2] = line[5 + c * 8 + b * 2] = E256_WHITE;
+            px = line;
+            cols |= 7;
+        }
+#endif
+        e256_row(px, r, cols);
+    }
+    e256_end();
+    if (pause_engine || g_quit_confirm) e256_forget(buffer);
+#ifdef STAGEPROF
+    g_stage[7] += PERF_NOW() - tcv;
+    g_stage[8] += PERF_NOW() - tcv;
+#endif
+    if (g_take_screenshot)
+    {
+        uint16_t* tc = (uint16_t*)std::malloc(S16_WIDTH * S16_HEIGHT * 2);
+        if (tc)
+        {
+            for (int r = 0; r < S16_HEIGHT; r++)
+                for (int x = 0; x < S16_WIDTH; x++) tc[r * S16_WIDTH + x] = pal[pixels[g_row_src[r] * S16_WIDTH + x]];
+            atari_save_screenshot(tc, S16_WIDTH, S16_HEIGHT, S16_WIDTH);
+            std::free(tc);
+        }
+        g_take_screenshot = false;
+    }
+#ifdef ROWCHECK
+    {
+        static int bad = 0, frames = 0;
+        bool ok = true;
+        if (!pause_engine && !g_quit_confirm)
+            for (int r = 16; r < S16_HEIGHT; r++) if (!e256_check(pixels + g_row_src[r] * S16_WIDTH, r, dst)) ok = false;
+        frames++;
+        if (!ok) bad++;
+        if ((frames % 100) == 0)
+        {
+            Dcreate("JOURNAUX");
+            FILE* f = std::fopen("JOURNAUX\\ROWCHECK.TXT", "a");
+            if (f) { std::fprintf(f, "ROWCHECK 256 frames=%d bad=%d pen_collections=%lu short=%lu\r\n", frames, bad, (unsigned long)g_e256_gc, (unsigned long)g_e256_short); std::fclose(f); }
+        }
+    }
+#endif
+}
+#endif
 
 // Converts the engine's picture (one 16-bit colour index per pixel) to RGB565 into a screen
 // buffer that is neither shown nor waiting to be shown. Rows unchanged since that buffer last
@@ -636,6 +751,15 @@ void Render::draw_frame(uint16_t* pixels)
     while (draw_buffer < 2 && (screen_buffer[draw_buffer] == shown || draw_buffer == back_buffer))
         draw_buffer++;
 
+#ifdef ECR256
+    if (g_e256)
+    {
+        pal_dirty = false;
+        draw_frame256(pixels, draw_buffer, screen_buffer[draw_buffer], fal_stride, fal_lines, rgb565);
+        back_buffer = draw_buffer;
+        return;
+    }
+#endif
     uint32_t t0 = PERF_NOW();
     uint16_t* dst = (uint16_t*)screen_buffer[draw_buffer];
     const uint16_t* src = pixels;
@@ -883,5 +1007,9 @@ bool Render::finalize_frame()
     flip_screen_base();
     return true;
 }
+
+#ifdef ECR256
+#include "video256.inc"        // here and not on its own, so that a build without it stays the same file
+#endif
 
 #endif // PLATFORM_FALCON

@@ -3,6 +3,9 @@
 ***************************************************************************/
 #include <mint/osbind.h>
 #include "atari/vsync.hpp"
+#ifdef ECR256
+#include "atari/video256.hpp"
+#endif
 
 volatile uint32_t g_vbl = 0;
 bool g_vsync_on = false;
@@ -16,6 +19,9 @@ static void (**g_slot)() = 0;
 static void vsync_vbl()
 {
     const uint32_t v = ++g_vbl;
+#ifdef ECR256
+    if (g_e256) e256_vbl();              // colours first, then the picture that needs them
+#endif
     if (pend && (int32_t)(v - pend_target) >= 0)
     {
         const uint32_t b = pend_base;
