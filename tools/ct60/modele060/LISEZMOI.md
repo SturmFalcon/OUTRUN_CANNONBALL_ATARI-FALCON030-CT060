@@ -27,3 +27,23 @@ l'explication probable, pas une preuve : seul le vrai CT60 tranche (CB-VIT-RCT60
 
 Rejeté : `essai_route_canon_rejete.diff` (un seul indice par couleur pour les bandes de la
 route), 24,08 ms contre 22,73.
+
+## Son entièrement au DSP (SNDDSP) et série CT60, 2026-12-22 15:10 (Paris)
+
+Hatari, cadence fixe 15, son actif, 400 images [H] (le CT60 réel n'a rien mesuré encore) :
+
+| version | coût ms/image | son ms/pas | plus long appel son | trous |
+|---|---|---|---|---|
+| son actuel (CBV0) | 40,3 | 2,88 | 4,9 ms | - |
+| SNDDSP | 38,6 | 1,64 | (3,2 ms) | 0 |
+| + TCMOTS + SPR_RECIP | 42,6 | 1,64 | 3,2 ms | 0 |
+| + CIELFIXE | 41,5 | 1,65 | 3,2 ms | 0 |
+
+Enregistrement de la sortie : tempo identique, aucun silence pendant la course. Hatari joue le
+son DMA 8 bits 4 fois moins fort (x64 au lieu de x256) : l'écart de niveau vient de lui. Deux
+versions à l'ancien son diffèrent entre elles autant que l'ancienne et la nouvelle (instants des
+bruitages). Sortie du jeu propre (Pterm 0, DAC et DSP rendus).
+
+Pistes écartées sans les programmer : garder le décor dessiné et le faire défiler (les deux couches
+ne bougent ensemble que sur 5 à 8 % des images [SIM]) ; remplir le ciel en move16 (0,2 ms au mieux).
+Pas encore essayé : ciel et décor en une passe (au plus 1,3 ms, et seulement quand ça défile).
