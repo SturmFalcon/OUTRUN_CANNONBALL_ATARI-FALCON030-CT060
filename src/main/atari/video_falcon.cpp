@@ -22,6 +22,9 @@
 #include "atari/vsync.hpp"
 #ifdef ECR256
 #include "atari/video256.hpp"
+#ifdef OCTETS
+#include "atari/octets.hpp"
+#endif
 #endif
 
 extern "C" void atari_truecolor(const uint16_t* px, const uint16_t* pal, uint16_t* dst, uint32_t blocks4);
@@ -589,6 +592,9 @@ void Render::convert_palette(uint32_t adr, uint32_t r1, uint32_t g1, uint32_t b1
     pal2[adr] = ((uint32_t)n0 << 16) | n0;
     pal2[adr + S16_PALETTE_ENTRIES] = ((uint32_t)n1 << 16) | n1;
 #endif
+#ifdef OCTETS
+    e256_shade_of(n0, n1);
+#endif
 #ifdef ECR256
     if (rgb565[adr] != n0) e256_colour(adr, n0);
     if (rgb565[adr + S16_PALETTE_ENTRIES] != n1) e256_colour(adr + S16_PALETTE_ENTRIES, n1);
@@ -662,6 +668,13 @@ void Render::flip_screen_base()
 #ifdef ECR256
 // The same picture on the 256-colour screen (video256.hpp). The counter and the captions are
 // put over a copy of the rows, as colour indices.
+#ifdef OCTETS
+// A caption row: pens, with the captions' own colours as indices.
+static void narrow8(uint8_t* d, const uint16_t* s)
+{
+    for (int x = 0; x < S16_WIDTH; x++) d[x] = s[x] < 256 ? (uint8_t)s[x] : PEN(s[x]);
+}
+#endif
 static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int stride, int lines, const uint16_t* pal)
 {
     uint8_t* dst = screen + ((lines - S16_HEIGHT) / 2) * stride;
@@ -673,7 +686,12 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
     if (pause_engine || g_quit_confirm)
     {
         if (!over) over = (uint16_t*)std::malloc(S16_WIDTH * S16_HEIGHT * 2);
-        for (int r = 0; r < S16_HEIGHT; r++) std::memcpy(over + r * S16_WIDTH, pixels + g_row_src[r] * S16_WIDTH, S16_WIDTH * 2);
+        for (int r = 0; r < S16_HEIGHT; r++) 
+#ifdef OCTETS
+            for (int x = 0; x < S16_WIDTH; x++) over[r * S16_WIDTH + x] = g_px8[g_row_src[r] * S16_WIDTH + x];
+#else
+            std::memcpy(over + r * S16_WIDTH, pixels + g_row_src[r] * S16_WIDTH, S16_WIDTH * 2);
+#endif
         if (pause_engine) draw_pause_text(over, S16_WIDTH);
         if (g_quit_confirm) draw_quit_confirm(over, S16_WIDTH);
     }
@@ -683,24 +701,42 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
 #endif
     for (int r = 0; r < S16_HEIGHT; r++)
     {
+#ifdef OCTETS
+        static uint8_t line[S16_WIDTH] __attribute__((aligned(4)));
+        const uint8_t* px = g_px8 + g_row_src[r] * S16_WIDTH;
+        if (pause_engine || g_quit_confirm) { narrow8(line, over + r * S16_WIDTH); px = line; }
+        const uint8_t black = 0;
+#else
         const uint16_t* px = (pause_engine || g_quit_confirm) ? over + r * S16_WIDTH : pixels + g_row_src[r] * S16_WIDTH;
+        const uint16_t black = E256_BLACK;
+#endif
         uint32_t cols = (pause_engine || g_quit_confirm || g_row_reduced) ? 0xFFFFF : 0;
 #if defined(FPS_OSD) || defined(BENCH_N)
         if (r >= 2 && r < 16)
         {
+#ifdef OCTETS
+            const uint8_t white = PEN(E256_WHITE);
+            if (px != line) std::memcpy(line, px, sizeof(line));
+#else
             static uint16_t line[S16_WIDTH];
+            const uint16_t white = E256_WHITE;
             std::memcpy(line, px, sizeof(line));
-            for (int x = 0; x < k * 8 + 2; x++) line[2 + x] = E256_BLACK;
+#endif
+            for (int x = 0; x < k * 8 + 2; x++) line[2 + x] = black;
             const int y = r - 4;
             if (y >= 0 && y < 10)
                 for (int c = 0; c < k; c++)
                     for (int b = 0; b < 3; b++)
-                        if (DIG[d[c]][y >> 1] & (4 >> b)) line[4 + c * 8 + b * 2] = line[5 + c * 8 + b * 2] = E256_WHITE;
+                        if (DIG[d[c]][y >> 1] & (4 >> b)) line[4 + c * 8 + b * 2] = line[5 + c * 8 + b * 2] = white;
             px = line;
             cols |= 7;
         }
 #endif
+#ifdef OCTETS
+        e256_row8(px, r, cols);
+#else
         e256_row(px, r, cols);
+#endif
     }
     e256_end();
     if (pause_engine || g_quit_confirm) e256_forget(buffer);
@@ -714,7 +750,12 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
         if (tc)
         {
             for (int r = 0; r < S16_HEIGHT; r++)
-                for (int x = 0; x < S16_WIDTH; x++) tc[r * S16_WIDTH + x] = pal[pixels[g_row_src[r] * S16_WIDTH + x]];
+                for (int x = 0; x < S16_WIDTH; x++)
+#ifdef OCTETS
+                    tc[r * S16_WIDTH + x] = e256_rgb(g_px8[g_row_src[r] * S16_WIDTH + x]);
+#else
+                    tc[r * S16_WIDTH + x] = pal[pixels[g_row_src[r] * S16_WIDTH + x]];
+#endif
             atari_save_screenshot(tc, S16_WIDTH, S16_HEIGHT, S16_WIDTH);
             std::free(tc);
         }
@@ -725,7 +766,11 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
         static int bad = 0, frames = 0;
         bool ok = true;
         if (!pause_engine && !g_quit_confirm)
+#ifdef OCTETS
+            for (int r = 16; r < S16_HEIGHT; r++) if (!e256_check8(g_px8 + g_row_src[r] * S16_WIDTH, r, dst)) ok = false;
+#else
             for (int r = 16; r < S16_HEIGHT; r++) if (!e256_check(pixels + g_row_src[r] * S16_WIDTH, r, dst)) ok = false;
+#endif
         frames++;
         if (!ok) bad++;
         if ((frames % 100) == 0)

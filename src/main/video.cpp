@@ -289,6 +289,10 @@ static void background(uint16_t* pixels)
         prev_col[y] = col[y];
     }
 }
+#ifdef OCTETS
+#include "atari/octets.hpp"
+#include "hwvideo/fond8.inc"
+#endif
 #endif
 
 void Video::prepare_frame()
@@ -297,6 +301,9 @@ void Video::prepare_frame()
     if (!renderer->start_frame())
         return;
 
+#ifdef OCTETS
+    if (g_e256) { picture8(enabled); return; }
+#endif
     if (!enabled)
     {
         // Fill with black pixels

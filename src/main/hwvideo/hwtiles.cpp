@@ -1,3 +1,6 @@
+#ifdef OCTETS
+#include "atari/octets.hpp"
+#endif
 #include "atari/stpump.hpp"
 #include <cstring> // memcpy
 #include <cstdio>
@@ -120,6 +123,9 @@ hwtiles::~hwtiles(void)
 // Convert S16 tiles to a more useable format
 void hwtiles::init(uint8_t* src_tiles, const bool hires)
 {
+#ifdef OCTETS
+    octets_tiles_changed();
+#endif
     if (src_tiles)
     {
         for (int i = 0; i < TILES_LENGTH; i++)
@@ -191,6 +197,9 @@ void hwtiles::background_key(uint32_t* k)
 // Patch Tileset with new data
 void hwtiles::patch_tiles(RomLoader* patch)
 {
+#ifdef OCTETS
+    octets_tiles_changed();
+#endif
     memcpy(tiles_backup, tiles, TILES_LENGTH * sizeof(uint32_t));
 #ifdef CIELFIXE
     gen++;
@@ -219,6 +228,9 @@ void hwtiles::patch_tiles(RomLoader* patch)
 
 void hwtiles::restore_tiles()
 {
+#ifdef OCTETS
+    octets_tiles_changed();
+#endif
 #ifdef CIELFIXE
     gen++;
 #endif
@@ -236,6 +248,9 @@ void hwtiles::restore_tiles()
 #ifdef PLATFORM_ATARI
 void hwtiles::set_text_glyph(uint8_t code, const uint32_t* rows)
 {
+#ifdef OCTETS
+    octets_tiles_changed();
+#endif
     const uint32_t first = (((uint32_t)code + tile_banks[0] * 0x1000) & (NUM_TILES - 1)) << 3;
     for (int r = 0; r < 8; r++)
     {
@@ -576,6 +591,9 @@ void hwtiles::render_text_layer(uint16_t* buf, uint8_t priority_draw)
     }
 }
 
+#ifdef OCTETS
+#include "hwvideo/tiles8.inc"
+#endif
 #else // generic versions
 void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t priority_draw)
 {

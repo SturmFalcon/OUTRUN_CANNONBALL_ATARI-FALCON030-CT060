@@ -1,0 +1,420 @@
+/***************************************************************************
+    [EXPÉRIMENTAL, -DOCTETS] sprcache.inc for a picture in pens (atari/octets.hpp).
+    Runs hold pens: int16 skip, int16 n, then n bytes (one more if n is odd); -n = n pixels in the
+    shade; n = 0 ends the row. A shape is made again when its palette lost a pen (g_pal_ver).
+    direct() draws a shape that is not ready.
+    Copyright (c) port authors. See license.txt for more details.
+***************************************************************************/
+namespace sprcache8
+{
+    struct Key { uint32_t a, b, c, d; };
+    struct Row { uint32_t runs; int16_t left, right; };     // offset of its runs / 2 in the pool; first and last pixel (left > right: none)
+    struct Shape { Key k; uint32_t rows, ver; int16_t height; uint8_t state, seen; };   // state 0 free, 1 kept, 2 not yet, 3 never
+    enum { SLOTS = 32768, LIMIT = 24576 };
+
+    static Shape*    tab = 0;
+    static uint8_t*  pool = 0;
+    static uint32_t  size = 0, used = 0, count = 0;
+    static bool      tried = false;
+    uint32_t g_hit = 0, g_built = 0, g_direct = 0, g_flush = 0, g_peak = 0;     // statistics
+
+    static bool start()
+    {
+        if (tried) return pool != 0;
+        tried = true;
+        if (!spr_dec || !spr_leadf) return false;
+#ifndef SPRCACHE_MB
+#define SPRCACHE_MB 48
+#endif
+        // Not more than a third of what is free, and not worth it below 4 MB.
+        for (size = (uint32_t)SPRCACHE_MB << 20; size >= (4u << 20) && !pool; )
+        {
+            void* reserve = std::malloc(size * 2);
+            if (reserve) { std::free(reserve); pool = (uint8_t*)std::malloc(size + 16); }
+            if (!pool) size >>= 1;
+        }
+        if (pool) tab = (Shape*)std::calloc(SLOTS, sizeof(Shape));
+        if (!tab) { std::free(pool); pool = 0; return false; }
+        pool = (uint8_t*)(((unsigned long)pool + 15) & ~15UL);
+        return true;
+    }
+
+    static inline Shape* find(const Key& k)
+    {
+        uint32_t h = k.a * 0x9E3779B1u ^ (k.b + (k.c << 7)) * 0x85EBCA6Bu ^ k.d * 0xC2B2AE35u;
+        h ^= h >> 15;
+        for (;; h++)
+        {
+            Shape* s = &tab[h & (SLOTS - 1)];
+            if (!s->state) return s;
+            if (s->k.a == k.a && s->k.b == k.b && s->k.c == k.c && s->k.d == k.d) return s;
+        }
+    }
+
+    // Shapes waiting to be worked out, and the one being worked out (always the oldest).
+    struct Job
+    {
+        Shape* s; int16_t bank, flip; int32_t addr, pitch, vzoom, hzoom, xdelta, height;
+        uint32_t color; uint8_t shadow;
+    };
+    enum { JOBS = 128, LATE = 4 };
+    static Job       job[JOBS];
+    static uint32_t  job_w = 0, job_r = 0;
+    static int32_t   at_row = -1, at_yacc, at_addr;             // progress of the current one, -1 = not begun
+    static uint32_t  at_rows, at_byte, at_ver;
+    static int16_t   at_pen[16];                // pixel value -> pen, or:
+    enum { HOLE = -1, SHADE = -2, ASK = -3 };   // nothing drawn, darkened, pen not asked for yet
+
+    // The state of a 16-colour palette.
+    static inline uint32_t pal_ver(uint32_t color) { return g_pal_ver[color >> 3] + g_pal_ver[(color >> 3) + 1]; }
+
+    static void pens_of(int16_t* t, uint8_t shadow)
+    {
+        for (int q = 0; q < 16; q++) t[q] = ASK;
+        t[0] = t[15] = HOLE;
+        if (shadow) t[10] = SHADE;
+    }
+
+    static void flush()
+    {
+        std::memset(tab, 0, SLOTS * sizeof(Shape));
+        used = count = 0;
+        job_w = job_r = 0;
+        at_row = -1;
+        g_flush++;
+    }
+
+    static void finish(int state)
+    {
+        Shape* s = job[job_r % JOBS].s;
+        if (state == 1)
+        {
+            s->rows = at_rows;
+            s->height = (int16_t)job[job_r % JOBS].height;
+            s->ver = at_ver;
+            used = at_byte;
+            if (used > g_peak) g_peak = used;
+            g_built++;
+        }
+        s->state = (uint8_t)state;
+        job_r++;
+        at_row = -1;
+    }
+
+    // Works out up to `rows` rows of the oldest shape waiting.
+    static void work(int32_t rows)
+    {
+        const Job& j = job[job_r % JOBS];
+        const uint8_t*  dec  = spr_dec + 0x10000 * 8 * j.bank;
+        const uint16_t* endt = (j.flip ? spr_endb : spr_endf) + 0x10000 * j.bank;
+        const int16_t*  lead = (j.flip ? spr_leadb : spr_leadf) + 0x10000 * j.bank;
+        const int16_t*  last = (j.flip ? spr_lastb : spr_lastf) + 0x10000 * j.bank;
+        const int32_t hzoom = j.hzoom;
+        if (at_row >= 0 && at_ver != pal_ver(j.color)) at_row = -1;
+        if (at_row < 0)
+        {
+            pens_of(at_pen, j.shadow);
+            at_ver = pal_ver(j.color);
+            at_row = at_yacc = 0;
+            at_addr = j.addr;
+            at_rows = (used + 3) & ~3u;
+            at_byte = at_rows + j.height * sizeof(Row);
+            if (at_byte > size) { finish(3); return; }
+        }
+        for (; rows > 0 && at_row < j.height; rows--, at_row++)
+        {
+            Row* r = (Row*)(pool + at_rows) + at_row;
+            r->runs = at_byte >> 1;
+            r->left = 1; r->right = 0;
+            const int32_t words = endt[at_addr], f = lead[at_addr];
+            int32_t l = last[at_addr];
+            if (words >= SPR_ENDCAP) { finish(3); return; }         // no end mark: always drawn the ordinary way
+            int32_t k0 = 0, k1 = 0;                                 // screen pixels k0..k1-1 (see span_row)
+            if (f >= 0)
+            {
+                if (l >= words * 8) l = words * 8 - 1;
+                k0 = (f * 0x200 + hzoom - 1) / hzoom;
+                k1 = ((l + 1) * 0x200 + hzoom - 1) / hzoom;
+                if (k1 > 2000) { finish(3); return; }
+            }
+            const int32_t n = k1 - k0;
+            if (at_byte + (n > 0 ? n * 6 : 0) + 16 > size) { finish(3); return; }
+            int16_t* o = (int16_t*)(pool + at_byte);
+            if (n > 0)
+            {
+                const uint8_t* src = dec + at_addr * 8 + (j.flip ? 7 : 0);
+                const int32_t k = j.xdelta > 0 ? k0 : k1 - 1;       // always from left to right
+                const int32_t dk = j.xdelta > 0 ? 1 : -1;
+                int32_t pos = k * hzoom, dpos = dk * hzoom;
+                int32_t x = k * dk, end = x;                        // relative to the sprite's x
+                int kind = 0;                                       // 1 opaque, 2 darkened
+                int16_t* len = 0;
+                uint8_t* w = 0;                                     // where the next pen goes
+                bool any = false;
+                for (int32_t i = 0; i < n; i++, x++, pos += dpos)
+                {
+                    const int32_t q = pos >> 9;
+                    const int v = src[j.flip ? -q : q];
+                    int c = at_pen[v];
+                    if (c == ASK) c = at_pen[v] = PEN(j.color + v);
+                    const int now = c == HOLE ? 0 : c == SHADE ? 2 : 1;
+                    if (now)
+                    {
+                        if (now != kind)
+                        {
+                            if (w) { o = (int16_t*)(((unsigned long)w + 1) & ~1UL); w = 0; }
+                            *o++ = (int16_t)(any ? x - end : 0);
+                            if (!any) { r->left = (int16_t)x; any = true; }
+                            len = o++;
+                            *len = 0;
+                            if (now == 1) w = (uint8_t*)o;
+                        }
+                        if (now == 1) { *w++ = (uint8_t)c; ++*len; } else --*len;
+                        end = x + 1;
+                        r->right = (int16_t)x;
+                    }
+                    kind = now;
+                }
+                if (w) o = (int16_t*)(((unsigned long)w + 1) & ~1UL);
+            }
+            *o++ = 0; *o++ = 0;
+            at_byte = (uint32_t)((uint8_t*)o - pool);
+            at_yacc += j.vzoom;
+            at_addr += j.pitch * (at_yacc >> 9);
+            at_yacc &= 0x1ff;
+        }
+        if (at_row >= j.height) finish(1);
+    }
+
+    // Called again and again while the game waits.
+    void idle()
+    {
+        if (job_r != job_w) work(4);
+    }
+
+    static void ask(Shape* s, int bank, int32_t addr, int32_t pitch, int32_t vzoom, int32_t hzoom, int flip, int32_t xdelta, int32_t height, uint32_t color, uint8_t shadow)
+    {
+        if (job_w - job_r >= JOBS)                                  // full: the oldest gives way,
+        {                                                           // it is asked for again if it comes back
+            job[job_r++ % JOBS].s->seen = 255;
+            at_row = -1;
+        }
+        Job& j = job[job_w++ % JOBS];
+        j.s = s; j.bank = bank; j.flip = flip; j.addr = addr; j.pitch = pitch;
+        j.vzoom = vzoom; j.hzoom = hzoom; j.xdelta = xdelta; j.height = height;
+        j.color = color; j.shadow = shadow;
+        s->seen = 0;
+    }
+
+    static inline void copy(uint8_t* d, const uint8_t* s, int n)
+    {
+        for (int k = n >> 2; k > 0; k--) { *(long8*)d = *(const long8*)s; d += 4; s += 4; }
+        if (n & 2) { *(uint16_t __attribute__((may_alias))*)d = *(const uint16_t __attribute__((may_alias))*)s; d += 2; s += 2; }
+        if (n & 1) *d = *s;
+    }
+    static inline void darken(uint8_t* d, int n)
+    {
+        for (; n > 0; n--, d++) *d = DARK(*d);
+    }
+    // All the runs of a row that is wholly inside the window.
+    static inline void whole_row(uint8_t* d, const int16_t* o)
+    {
+        for (;;)
+        {
+            int32_t n, c;
+            __asm__ volatile (
+                "1:  adda.w  (%1)+,%0        \n"
+                "    moveq   #0,%2           \n"
+                "    move.w  (%1)+,%2        \n"
+                "    ble.s   5f              \n"
+                "    move.l  %2,%3           \n"
+                "    lsr.l   #2,%3           \n"
+                "    beq.s   3f              \n"
+                "2:  move.l  (%1)+,(%0)+     \n"
+                "    subq.l  #1,%3           \n"
+                "    bne.s   2b              \n"
+                "3:  lsr.l   #1,%2           \n"        // C = odd
+                "    bcs.s   4f              \n"
+                "    lsr.l   #1,%2           \n"
+                "    bcc.s   1b              \n"
+                "    move.w  (%1)+,(%0)+     \n"
+                "    bra.s   1b              \n"
+                "4:  lsr.l   #1,%2           \n"
+                "    bcc.s   6f              \n"
+                "    move.w  (%1)+,(%0)+     \n"
+                "6:  move.b  (%1),(%0)+      \n"
+                "    addq.l  #2,%1           \n"
+                "    bra.s   1b              \n"
+                "5:  ext.l   %2              \n"
+                : "+a" (d), "+a" (o), "=&d" (n), "=&d" (c) : : "cc", "memory");
+            if (!n) return;
+            darken(d, -n);
+            d -= n;
+        }
+    }
+
+    static int budget = 0;                      // shapes that may still be worked out within this picture
+
+    // The game never waits: work this one out now, before the others.
+    static void now(Shape* s)
+    {
+        if (budget <= 0) return;
+        budget--;
+        for (uint32_t i = job_r; i != job_w; i++)
+            if (job[i % JOBS].s == s)
+            {
+                if (i != job_r)
+                {
+                    std::swap(job[i % JOBS], job[job_r % JOBS]);
+                    at_row = -1;
+                }
+                while (s->state == 2) work(1000);
+                return;
+            }
+    }
+
+    // The shape at x, rows from top on (going down or up), inside columns x1..x2-1.
+    static void draw(const Shape* s, uint8_t* pixels, int32_t width, int32_t h, int32_t x, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
+    {
+        const Row* r = (const Row*)(pool + s->rows);
+        int32_t y = top, n = s->height;
+        if (ydelta > 0)
+        {
+            if (y < 0) { r -= y; n += y; y = 0; }
+            if (n > h - y) n = h - y;
+        }
+        else
+        {
+            if (y >= h) { const int32_t c = y - (h - 1); r += c; n -= c; y = h - 1; }
+            if (n > y + 1) n = y + 1;
+        }
+        uint8_t* row = pixels + y * width;
+        const int32_t step = ydelta * width;
+        for (; n > 0; n--, r++, y += ydelta, row += step)
+        {
+            if (!g_row_draw[y] || r->left > r->right) continue;
+            int32_t a = x + r->left, b = x + r->right;
+            const int16_t* o = (const int16_t*)(pool + r->runs * 2);
+            if (a >= x1 && b < x2)
+            {
+                whole_row(row + a, o);
+            }
+            else
+            {
+                if (b < x1 || a >= x2) continue;
+                int32_t p = a;
+                for (;;)
+                {
+                    p += o[0];
+                    const int c = o[1];
+                    o += 2;
+                    if (!c || p >= x2) break;
+                    const int m = c > 0 ? c : -c;
+                    const int32_t from = p < x1 ? x1 : p, to = p + m > x2 ? x2 : p + m;
+                    if (to > from)
+                    {
+                        if (c > 0) copy(row + from, (const uint8_t*)o + (from - p), to - from);
+                        else darken(row + from, to - from);
+                    }
+                    p += m;
+                    if (c > 0) o += (c + 1) >> 1;
+                }
+                if (a < x1) a = x1;
+                if (b >= x2) b = x2 - 1;
+            }
+            g_touch[y] |= (0xffffffffu << (a >> 4)) & ~(0xfffffffeu << (b >> 4));
+        }
+    }
+
+    // Pixel value v.
+    static inline void put(uint8_t* d, int16_t* t, int v, uint32_t color)
+    {
+        int c = t[v];
+        if (c == HOLE) return;
+        if (c == ASK) c = t[v] = PEN(color + v);
+        *d = c == SHADE ? DARK(*d) : (uint8_t)c;
+    }
+
+    // A shape that is not ready, pixel by pixel; same limits as the ordinary drawing.
+    static void direct(uint8_t* pixels, int bank, int32_t addr, int32_t pitch, int32_t vzoom, int32_t hzoom, int flip, int32_t xdelta,
+                       int32_t height, uint32_t color, uint8_t shadow, int32_t xpos, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
+    {
+        const uint8_t*  dec  = spr_dec + 0x10000 * 8 * bank;
+        const uint16_t* endt = (flip ? spr_endb : spr_endf) + 0x10000 * bank;
+        const int16_t*  lead = (flip ? spr_leadb : spr_leadf) + 0x10000 * bank;
+        const int16_t*  last = (flip ? spr_lastb : spr_lastf) + 0x10000 * bank;
+        int16_t t[16];
+        pens_of(t, shadow);
+        int32_t yacc = 0;
+        for (int32_t y = top; height > 0; height--, y += ydelta)
+        {
+            if (y >= 0 && y < S16_HEIGHT && g_row_draw[y])
+            {
+                const int32_t words = endt[addr], f = lead[addr];
+                int32_t l = last[addr];
+                int32_t k0 = 0, k1 = 0;
+                if (words >= SPR_ENDCAP)                        // no end mark: up to the edge
+                    k1 = xdelta > 0 ? x2 - xpos : xpos - x1 + 1;
+                else if (f >= 0)
+                {
+                    if (l >= words * 8) l = words * 8 - 1;
+                    k0 = (f * 0x200 + hzoom - 1) / hzoom;
+                    k1 = ((l + 1) * 0x200 + hzoom - 1) / hzoom;
+                }
+                // k0..k1-1 inside the window
+                if (xdelta > 0) { if (k0 < x1 - xpos) k0 = x1 - xpos; if (k1 > x2 - xpos) k1 = x2 - xpos; }
+                else            { if (k0 < xpos - (x2 - 1)) k0 = xpos - (x2 - 1); if (k1 > xpos - x1 + 1) k1 = xpos - x1 + 1; }
+                if (k1 > k0)
+                {
+                    uint8_t* d = pixels + y * S16_WIDTH + xpos + (xdelta > 0 ? k0 : -k0);
+                    if (words >= SPR_ENDCAP)
+                        for (int32_t k = k0, pos = k0 * hzoom; k < k1; k++, d += xdelta, pos += hzoom)
+                        {
+                            const int32_t q = pos >> 9;
+                            put(d, t, dec[(((addr + (flip ? -(q >> 3) : q >> 3)) & 0xffff) << 3) + (flip ? 7 - (q & 7) : q & 7)], color);
+                        }
+                    else
+                    {
+                        // Backwards in the sprite: -(pos >> 9) = (511 - pos) >> 9.
+                        const uint8_t* src = dec + addr * 8 + (flip ? 7 : 0);
+                        int32_t pos = flip ? 511 - k0 * hzoom : k0 * hzoom;
+                        const int32_t dpos = flip ? -hzoom : hzoom;
+                        const int32_t nine = 9;
+                        int32_t n = k1 - k0;
+                        while (n > 0)
+                        {
+                            uint32_t v = 0;             // pixels with a pen or nothing to draw; stops on another
+                            int32_t c;
+                            __asm__ volatile (
+                                "1:  move.l  %1,%4           \n"
+                                "    asr.l   %8,%4           \n"
+                                "    move.b  (%5,%4.l),%2    \n"
+                                "    add.l   %7,%1           \n"
+                                "    move.w  (%6,%2.l*2),%4  \n"
+                                "    bmi.s   3f              \n"
+                                "    move.b  %4,(%0)         \n"
+                                "2:  add.l   %9,%0           \n"
+                                "    subq.l  #1,%3           \n"
+                                "    bne.s   1b              \n"
+                                "    bra.s   4f              \n"
+                                "3:  addq.w  #1,%4           \n"       // HOLE = -1
+                                "    beq.s   2b              \n"
+                                "4:                          \n"
+                                : "+a" (d), "+d" (pos), "+d" (v), "+d" (n), "=&d" (c)
+                                : "a" (src), "a" (t), "r" (dpos), "d" (nine), "r" (xdelta) : "cc", "memory");
+                            if (n <= 0) break;
+                            put(d, t, v, color);
+                            d += xdelta;
+                            n--;
+                        }
+                    }
+                    const int32_t xa = xdelta > 0 ? xpos + k0 : xpos - (k1 - 1), xb = xdelta > 0 ? xpos + k1 - 1 : xpos - k0;
+                    g_touch[y] |= (0xffffffffu << (xa >> 4)) & ~(0xfffffffeu << (xb >> 4));
+                }
+            }
+            yacc += vzoom;
+            addr += pitch * (yacc >> 9);
+            yacc &= 0x1ff;
+        }
+    }
+}

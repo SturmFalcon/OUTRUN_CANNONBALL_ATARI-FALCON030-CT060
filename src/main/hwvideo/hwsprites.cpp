@@ -346,12 +346,19 @@ extern "C" uint32_t g_touch[232];
 #endif
 #include <utility>
 #include "hwvideo/sprcache.inc"
+#ifdef OCTETS
+#include "atari/octets.hpp"
+#include "hwvideo/sprcache8.inc"
+#endif
 #endif
 void hwsprites::render(const uint8_t priority)
 {
     const uint32_t numbanks = SPRITES_LENGTH / 0x10000;
 #if defined(SPRCACHE) && defined(ATARI_SPRITE_ROWS)
     sprcache::budget = 1;
+#ifdef OCTETS
+    sprcache8::budget = 1;
+#endif
 #endif
 
     for (uint16_t data = 0; data < SPRITE_RAM_SIZE; data += 8) 
@@ -452,6 +459,50 @@ void hwsprites::render(const uint8_t priority)
         if (shadow)
             ttab[10] = 0x8000; // marker: this pixel darkens what is already there
         const uint32_t fspan = 16 * (uint32_t)((0x200 + hzoom - 1) / hzoom);
+#endif
+
+#ifdef OCTETS
+        if (g_e256)
+        {
+            using namespace sprcache8;
+            uint8_t state = 0;
+            Shape* s = 0;
+            if (start())
+            {
+                const Key k = { ((uint32_t)bank << 28) | ((uint32_t)(height & 0x1ff) << 16) | addr,
+                                ((uint32_t)vzoom << 16) | (uint32_t)hzoom,
+                                ((uint32_t)(pitch & 0xffff) << 16) | (uint32_t)color,
+                                (uint32_t)(shadow | flip << 1 | (xdelta > 0) << 2) };
+                s = find(k);
+                if (!s->state)
+                {
+                    if (count >= LIMIT || used + 0x80000 > size) { flush(); s = find(k); }
+                    s->k = k;
+                    s->state = 2;
+                    s->seen = 255;
+                    count++;
+                }
+                else if (s->state == 1 && s->ver != pal_ver(color)) { s->state = 2; s->seen = 255; }
+                if (s->state == 2)
+                {
+                    if (s->seen == 255) ask(s, bank, (int32_t)addr, pitch, vzoom, hzoom, flip, xdelta, height, color, shadow);
+                    else if (s->seen < LATE) s->seen++;
+                    else now(s);
+                }
+                state = s->state;
+            }
+            if (state == 1)
+            {
+                g_hit++;
+                draw(s, g_px8, S16_WIDTH, S16_HEIGHT, xpos, top, ydelta, x1, x2);
+            }
+            else
+            {
+                g_direct++;
+                direct(g_px8, bank, (int32_t)addr, pitch, vzoom, hzoom, flip, xdelta, height, color, shadow, xpos, top, ydelta, x1, x2);
+            }
+            continue;
+        }
 #endif
 
 #if defined(SPRCACHE) && defined(ATARI_SPRITE_ROWS)

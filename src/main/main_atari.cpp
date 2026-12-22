@@ -451,6 +451,12 @@ static void main_loop()
 uint32_t g_vsync_hz_x100 = 0;              // measured VBL rate (0 = vsync not used)
 #ifdef SPRCACHE
 namespace sprcache { void idle(); extern uint32_t g_hit, g_built, g_direct, g_flush, g_peak; }   // hwvideo/sprcache.inc
+#ifdef OCTETS
+namespace sprcache8 { void idle(); extern uint32_t g_hit, g_built, g_direct, g_flush, g_peak; }
+#define SPRC sprcache8
+#else
+#define SPRC sprcache
+#endif
 #endif
 #ifdef ECR256
 void e256_idle();                          // atari/video256.inc
@@ -460,6 +466,9 @@ static void vsync_idle()
     audio.service();
 #ifdef SPRCACHE
     sprcache::idle();
+#ifdef OCTETS
+    sprcache8::idle();
+#endif
 #endif
 #ifdef ECR256
     e256_idle();
@@ -966,8 +975,8 @@ static void main_loop_vsync()
                         fprintf(tf, "DEAREST");
                         for (int k = 0; k < 4; k++) fprintf(tf, " %lums@%lu(gc %lu)", (unsigned long)b_top[k][0], (unsigned long)b_top[k][1], (unsigned long)b_top[k][2]);
 #ifdef SPRCACHE
-                        fprintf(tf, "\r\nSPRCACHE since start: held=%lu built=%lu direct=%lu flush=%lu peak_KB=%lu", (unsigned long)sprcache::g_hit, (unsigned long)sprcache::g_built,
-                                (unsigned long)sprcache::g_direct, (unsigned long)sprcache::g_flush, (unsigned long)(sprcache::g_peak >> 10));
+                        fprintf(tf, "\r\nSPRCACHE since start: held=%lu built=%lu direct=%lu flush=%lu peak_KB=%lu", (unsigned long)SPRC::g_hit, (unsigned long)SPRC::g_built,
+                                (unsigned long)SPRC::g_direct, (unsigned long)SPRC::g_flush, (unsigned long)(SPRC::g_peak >> 10));
 #endif
                         fprintf(tf, "\r\n");
                         fclose(tf);

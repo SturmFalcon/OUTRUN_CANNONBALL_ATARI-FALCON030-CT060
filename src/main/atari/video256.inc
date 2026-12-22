@@ -13,6 +13,9 @@
 #include <cstdlib>
 #include "atari/video.hpp"
 #include "atari/video256.hpp"
+#ifdef OCTETS
+#include "atari/octets.hpp"
+#endif
 
 extern "C" uint32_t atari_c2p8_row(const uint16_t* px, uint16_t* shadow, const uint8_t* pen, uint8_t* dst, uint32_t groups, long copy);
 
@@ -23,14 +26,19 @@ static const int NONE = 255;                    // no pen (atari_c2p8_row stops 
 static const int COLS = S16_WIDTH / 16;
 static const uint16_t* rgb = 0;                 // the engine's palette, 0x2000 colours
 static uint16_t extra[E256_ENTRIES - 0x2000];
+#ifndef OCTETS
 static uint8_t  pen[E256_ENTRIES];              // entry -> pen
 static uint8_t* pen_of = 0;                     // colour -> pen (65536)
+static uint32_t pen_pic[256];                   // picture it was given in
+static uint32_t pic = 1, pen_ver = 1;
+static bool stale = false;                      // pens changed since cur was drawn
+static bool recoloured = false;                 // ... for an entry it may show
+#endif
 static uint16_t pen_rgb[256];
 static bool     pen_used[256];
 static int      pens = 0;                       // how many are used
-static uint32_t pen_pic[256];                   // picture it was given in
-static uint32_t pic = 1, pen_ver = 1;
 
+#ifndef OCTETS
 static struct Buf
 {
     uint16_t* sh;                               // the indices it shows, 0xFFFF = unknown
@@ -40,8 +48,7 @@ static struct Buf
     uint32_t  dirty[S16_HEIGHT];                // columns changed since it was last drawn
 } buf[3];
 static Buf* cur = 0;
-static bool stale = false;                      // pens changed since cur was drawn
-static bool recoloured = false;                 // ... for an entry it may show
+#endif
 static bool drawing = false;                    // between e256_begin and e256_end
 static uint8_t* scr = 0;
 static int row_bytes = 0;
@@ -77,6 +84,7 @@ static void load(int p, uint16_t c)
     load_w = (uint8_t)(load_w + 1);
 }
 
+#ifndef OCTETS
 static void give(int p, uint16_t c)
 {
     pen_used[p] = true;
@@ -86,9 +94,13 @@ static void give(int p, uint16_t c)
     pen_of[c] = (uint8_t)p;
     load(p, c);
 }
+#endif
 
 static uint16_t colour(uint32_t e) { return e < 0x2000 ? rgb[e] : extra[e - 0x2000]; }
 
+#ifdef OCTETS
+#include "octets.inc"
+#else
 // Which pens does each buffer show? Rows are read into mark[] (one byte per entry), then turned
 // into shows[]. A buffer keeps its answer until it is drawn again.
 static uint8_t* mark = 0;                       // 65536: 0xFFFF (unknown) needs no test
@@ -262,6 +274,7 @@ bool e256_check(const uint16_t* px, int row, const uint8_t* screen)
         }
     return true;
 }
+#endif
 
 #define V16(a) (*(volatile uint16_t*)(0xffff0000L + (a)))
 
@@ -289,6 +302,9 @@ bool e256_init(const uint16_t* palette, int stride, int lines)
     if (stride != 320 || V16(0x8210) != 320 || V16(0x8282) != 0xc6 || V16(0x8288) != 0x2ac || V16(0x828a) != 0x91) return false;
 #endif
     (void)lines;
+#ifdef OCTETS
+    if (!tables_init()) return false;
+#else
     pen_of = (uint8_t*)std::malloc(65536 * 2);
     mark = pen_of + 65536;
     if (!pen_of) return false;
@@ -302,18 +318,25 @@ bool e256_init(const uint16_t* palette, int stride, int lines)
         std::memset(buf[i].planes, 0, S16_WIDTH * S16_HEIGHT);   // the screens are black: colour 0
         e256_forget(i);
     }
+#endif
     rgb = palette;
     row_bytes = stride;
+#ifndef OCTETS
     std::memset(pen_of, NONE, 65536);
     std::memset(pen, NONE, sizeof(pen));
     std::memset(pen_used, 0, sizeof(pen_used));
+#endif
     for (int i = 0; i < 256; i++) { int r = 0; for (int b = 0; b < 8; b++) if (i & (1 << b)) r |= 0x80 >> b; rev[i] = (uint8_t)r; }
 #ifndef E256_SIM
     for (int i = 0; i < 256; i++) e256_old_pal[i] = ((volatile uint32_t*)0xFFFF9800L)[i];
 #endif
     extra[0] = 0x0000; extra[1] = 0xffff; extra[2] = 0xffe0;
+#ifdef OCTETS
+    first_pens();
+#else
     give(0, 0x0000);                            // screen colour 0 is also the border
     for (int i = 0; i < 3; i++) need_pen(0x2000 + i);
+#endif
 #ifndef E256_SIM
     videl(8);
     e256_vbl();

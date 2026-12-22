@@ -1,0 +1,155 @@
+/***************************************************************************
+    [EXPÉRIMENTAL, -DOCTETS] Tile and text layers in pens (atari/octets.hpp). Included by hwtiles.cpp.
+    A tile is kept ready in the pens of its palette, with its mask: drawing it is two longs per row.
+    Same visibility limits and same pixels as render_tile_layer() / render_text_layer().
+    Copyright (c) port authors. See license.txt for more details.
+***************************************************************************/
+struct Tile8
+{
+    uint32_t key;                       // code << 8 | palette; 0 = empty slot (tile 0 is never drawn)
+    uint32_t ver;
+    uint8_t  full[8];                   // per row: 0 nothing to draw, 1 with holes, 2 opaque
+    uint8_t  px[64], mask[64];          // mask: 0xFF where the background shows through
+};
+enum { TILE8_SLOTS = 8192 };
+static Tile8* tile8_tab = 0;
+
+void octets_tiles_changed()
+{
+    if (tile8_tab) for (int i = 0; i < TILE8_SLOTS; i++) tile8_tab[i].key = 0;
+}
+
+static const Tile8* tile8_get(const uint32_t* tiles, uint32_t code, uint32_t colour)
+{
+    if (!tile8_tab) tile8_tab = (Tile8*)calloc(TILE8_SLOTS, sizeof(Tile8));
+    const uint32_t key = code << 8 | colour;
+    Tile8* t = &tile8_tab[(code ^ (colour * 0x2C5)) & (TILE8_SLOTS - 1)];
+    if (t->key == key && t->ver == g_pal_ver[colour]) return t;
+    t->key = key;
+    uint8_t* p = t->px;
+    uint8_t* m = t->mask;
+    for (int r = 0; r < 8; r++)
+    {
+        uint32_t w = tiles[(code << 3) + r];
+        int n = 0;
+        for (int i = 0; i < 8; i++, w <<= 4)
+        {
+            const uint32_t v = w >> 28;
+            if (v) n++;
+            *p++ = v ? PEN((colour << 3) + v) : 0;
+            *m++ = v ? 0 : 0xff;
+        }
+        t->full[r] = n == 0 ? 0 : n == 8 ? 2 : 1;
+    }
+    t->ver = g_pal_ver[colour];         // after PEN(), which may have taken pens back
+    return t;
+}
+
+// The rows of `rows` (bit 0 = the top one).
+static inline void tile8_draw(uint8_t* d, const Tile8* t, uint32_t rows)
+{
+    const long8* p = (const long8*)t->px;
+    const long8* m = (const long8*)t->mask;
+    const uint8_t* f = t->full;
+    for (; rows; rows >>= 1, p += 2, m += 2, f++, d += S16_WIDTH)
+    {
+        if (!(rows & 1) || !*f) continue;
+        long8* l = (long8*)d;
+        if (*f == 2) { l[0] = p[0]; l[1] = p[1]; }
+        else { l[0] = (l[0] & m[0]) | p[0]; l[1] = (l[1] & m[1]) | p[1]; }
+    }
+}
+
+// A tile that may hang over the edge; draw[]: which rows of the picture may be drawn.
+static void tile8_clip(uint8_t* buf, const Tile8* t, int32_t x, int32_t y, const unsigned char* draw)
+{
+    const int i0 = x < 0 ? -x : 0, i1 = x > S16_WIDTH - 8 ? S16_WIDTH - x : 8;
+    for (int r = 0; r < 8; r++)
+    {
+        const int32_t yy = y + r;
+        if (yy < 0 || yy >= S16_HEIGHT || !draw[yy] || !t->full[r]) continue;
+        uint8_t* d = buf + yy * S16_WIDTH + x;
+        for (int i = i0; i < i1; i++) if (!t->mask[r * 8 + i]) d[i] = t->px[r * 8 + i];
+    }
+}
+
+void hwtiles::tile_layer8(uint8_t* buf, int page_index, int priority_draw)
+{
+    const uint16_t EffPage = page[page_index];
+    uint16_t xScroll = scroll_x[page_index];
+    uint16_t yScroll = scroll_y[page_index];
+    if ((xScroll & 0x8000) != 0)
+        xScroll = (text_ram[0xf80 + (0x40 * page_index) + 0] << 8) | text_ram[0xf80 + (0x40 * page_index) + 1];
+    if ((yScroll & 0x8000) != 0)
+        yScroll = (text_ram[0xf16 + (0x40 * page_index) + 0] << 8) | text_ram[0xf16 + (0x40 * page_index) + 1];
+
+    struct { uint8_t right, off; int16_t x; } vis[128];
+    int nvis = 0;
+    for (int mx = 0; mx < 128; mx++)
+    {
+        int16_t xx = 8 * mx;
+        xx -= (x_clamp - xScroll) & 0x3ff;
+        if (xx < -x_clamp) xx += 1024;
+        if (xx > -8 && xx < s16_width_noscale)
+        {
+            vis[nvis].right = mx >= 64;
+            vis[nvis].off = (uint8_t)((2 * mx) & 0x7f);
+            vis[nvis++].x = xx;
+        }
+    }
+    const uint32_t bank12[2] = { (uint32_t)tile_banks[0] << 12, (uint32_t)tile_banks[1] << 12 };
+    for (int my = 0; my < 64; my++)
+    {
+        int16_t y = 8 * my;
+        y -= yScroll & 0x1ff;
+        if (y < -288) y += 512;
+        if (!(y > -8 && y < S16_HEIGHT)) continue;
+        if (y >= 0 && g_tile_mask8[y] == 0) continue;       // nothing to be seen of this line of tiles
+        const uint32_t rowofs = (128 * my) & 0xfff;
+        const uint8_t* half[2];
+        half[0] = tile_ram + 4096 * ((EffPage >> (my < 32 ? 0 : 8)) & 0x0f) + rowofs;
+        half[1] = tile_ram + 4096 * ((EffPage >> (my < 32 ? 4 : 12)) & 0x0f) + rowofs;
+        const bool inside = y >= 0 && y <= S16_HEIGHT - 8;
+        const uint32_t rows = inside ? g_tile_mask8[y] : 0;
+        uint8_t* line = buf + y * S16_WIDTH;
+        for (int k = 0; k < nvis; k++)
+        {
+            const uint32_t Data = *(const u16_alias*)(half[vis[k].right] + vis[k].off);
+            if ((int)(Data >> 15) != priority_draw) continue;
+            const uint32_t Code = (bank12[(Data >> 12) & 1] | (Data & 0xfff)) & (NUM_TILES - 1);
+            if (Code == 0) continue;
+            const Tile8* t = tile8_get(tiles, Code, (Data >> 6) & 0x7f);
+            const int16_t x = vis[k].x;
+            if (inside && x >= 0 && x <= S16_WIDTH - 8) tile8_draw(line + x, t, rows);
+            else tile8_clip(buf, t, x, y, g_tile_draw);
+        }
+    }
+}
+
+void hwtiles::text_layer8(uint8_t* buf, int priority_draw)
+{
+    if (g_text_scroll_top >= 0)
+        for (int y = 0; y < 232; y++)
+            g_scroll_rows[y] = (y >= 8 * g_text_scroll_top && y < 8 * g_text_scroll_bot) ? g_row_draw[y] : 0;
+    for (int my = 0; my < 28; my++)
+    {
+        const int y = 8 * my;
+        const u16_alias* p = (const u16_alias*)(text_ram + (uint32_t)my * 128 + 2 * 24);
+        uint32_t cells = 0;             // 16-pixel columns this row of characters touches
+        for (int x = 0; x < S16_WIDTH; x += 8)
+        {
+            const uint32_t d = *p++;
+            if ((int)(d >> 15) != priority_draw) continue;
+            const uint32_t Code = ((d & 0x1ff) + tile_banks[0] * 0x1000) & (NUM_TILES - 1);
+            if (Code == 0) continue;
+            cells |= 1u << (x >> 4);
+            const Tile8* t = tile8_get(tiles, Code, (d >> 9) & 7);
+            const bool scrolled = my >= g_text_scroll_top && my <= g_text_scroll_bot && g_text_scroll_top >= 0;
+            if (g_text_dx[my] || scrolled)
+                tile8_clip(buf, t, x + g_text_dx[my], scrolled ? y - g_text_scroll_y : y, scrolled ? g_scroll_rows : g_row_draw);
+            else
+                tile8_draw(buf + y * S16_WIDTH + x, t, g_row_mask8[y]);
+        }
+        if (cells) for (int r = 0; r < 8; r++) g_touch[y + r] |= cells;
+    }
+}

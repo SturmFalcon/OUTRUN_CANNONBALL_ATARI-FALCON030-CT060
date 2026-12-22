@@ -317,6 +317,10 @@ namespace
 #endif
 #include "atari/options.hpp"   // g_row_draw: rows drawn in a picture (vscale option)
 #include "atari/stpump.hpp"
+#ifdef OCTETS
+#include "atari/octets.hpp"
+#include "hwvideo/road8.inc"
+#endif
 void HWRoad::render_background_lores(uint16_t* pixels)
 {
     int x, y;

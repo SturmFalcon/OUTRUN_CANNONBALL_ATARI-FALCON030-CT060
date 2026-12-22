@@ -141,4 +141,72 @@ c8_nopen:
 	lsr.l	#5,%d0
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
+#ifdef OCTETS
+| void atari_c2p8b_row(const uint8_t* px, uint8_t* shadow, uint8_t* dst, uint32_t groups, long copy)
+| The same for a row of pens (octets.hpp): 4 longs per group, nothing to look up, never a pen missing.
+| (Without `shadow`, every group turned and only compared at the end: slower, half of them are unchanged.)
+	.globl	_atari_c2p8b_row
+_atari_c2p8b_row:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)		| 11 regs = 44 bytes
+	move.l	48(%sp),%a0			| px
+	move.l	52(%sp),%a3			| shadow
+	move.l	56(%sp),%a2			| dst
+	move.l	60(%sp),%d0			| groups
+	move.l	64(%sp),%a5			| the planar copy, relative to dst
+	lsl.l	#4,%d0
+	lea	(%a0,%d0.l),%a4			| end of px
+	move.l	#0x55555555,%d6
+	move.l	#0x33333333,%d7
+	bra.s	b8_loop
+	.balign	8
+b8_skip:
+	lea	16(%a3),%a3
+	lea	16(%a2),%a2
+	cmp.l	%a4,%a0
+	bcc.w	b8_done
+b8_loop:
+	move.l	(%a0)+,%d0			| p0 p1 p2 p3
+	move.l	(%a0)+,%d2			| p4 ...
+	move.l	(%a0)+,%d1			| p8 ...
+	move.l	(%a0)+,%d3			| p12 ...
+	cmp.l	(%a3),%d0
+	bne.s	b8_conv
+	cmp.l	4(%a3),%d2
+	bne.s	b8_conv
+	cmp.l	8(%a3),%d1
+	bne.s	b8_conv
+	cmp.l	12(%a3),%d3
+	beq.s	b8_skip
+b8_conv:
+	move.l	%d0,(%a3)+
+	move.l	%d2,(%a3)+
+	move.l	%d1,(%a3)+
+	move.l	%d3,(%a3)+
+	MERGE2	%d0,%d1,%d2,%d3,8,#0x00ff00ff	| p0 p8 p2 p10 | p1 p9 p3 p11 | the same + 4
+	MERGE2	%d0,%d2,%d1,%d3,4,#0x0f0f0f0f
+	MERGE2	%d0,%d1,%d2,%d3,1,%d6
+	swap	%d1
+	swap	%d3
+	move.w	%d0,%d4
+	move.w	%d2,%d5
+	move.w	%d1,%d0
+	move.w	%d3,%d2
+	move.w	%d4,%d1
+	move.w	%d5,%d3
+	swap	%d1
+	swap	%d3
+	MERGE2	%d0,%d1,%d2,%d3,2,%d7
+	.irp	r,%d0,%d1,%d2,%d3
+	cmp.l	(%a2,%a5.l),\r			| only the longs that differ go to the screen
+	beq.s	1f
+	move.l	\r,(%a2,%a5.l)
+	move.l	\r,(%a2)
+1:	addq.l	#4,%a2
+	.endr
+	cmp.l	%a4,%a0
+	bcs.w	b8_loop
+b8_done:
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+#endif
 #endif

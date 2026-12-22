@@ -85,3 +85,30 @@ et sur 1500 sans aucune attente (REPOS=0). Réserve occupée : 8 à 17 Mo, jamai
 images d'un coup. Le tri se fait maintenant à l'avance, pendant l'attente (`e256_idle()`) : pire image 66 ms
 [H]. Il ne reste dans l'image que si le jeu n'attend jamais.
 Rien de cette page n'a été vu sur le vrai CT60 depuis ECR256.
+
+## Image composée en octets (OCTETS), 2026-12-22 (Paris, soir)
+
+Avec ECR256 seul, le moteur dessine encore des numéros de couleur de 16 bits et la conversion cherche la
+couleur d'écran de chaque point. Avec OCTETS, le décor, la route, les sprites et le texte sont dessinés
+directement dans les couleurs d'écran, un octet par point (`src/main/atari/octets.hpp`, `octets.inc`,
+`hwvideo/{fond8,tiles8,road8,sprcache8}.inc`). Demande ECR256, CIELFIXE et SPRCACHE ; VGA seulement.
+
+| version | rendu | écran | total [SIM] | longs ST |
+|---|---|---|---|---|
+| référence 16 bits | 12,87 | 15,53 | 28,39 | 15 500 |
+| ECR256 + SPRCACHE | 9,07 | 11,16 | 20,24 | 5 520 |
+| + OCTETS | 8,53 | 7,45 | 15,97 | 5 720 |
+| + premier dessin des sprites resserré | 8,23 | 7,45 | 15,68 | 5 720 |
+| + couleurs numérotées par apprentissage | 8,24 | 6,96 | 15,20 | 4 960 |
+
+Exactitude [SIM] : 0 image différente sur 3 x 1500, sur 1600 images prises dans les 15 étapes (`tout.sh`),
+sur la pause et sur les textes déplacés du menu. [H] 36,4 puis 31,1 ms par image. Jamais vu sur le vrai CT60.
+
+**Numérotation des couleurs** (`octets_pens.inc`) : un long d'écran porte deux des huit plans ; si deux
+couleurs qui se remplacent ne diffèrent que dans peu de paires de plans, il y a moins à écrire. `appr.c`
+apprend le numéro souhaité de chaque entrée de palette sur des images des 15 étapes (recuit simulé), `tab.py`
+écrit la table. Choisie parmi six sur les six scènes du tableau : le gain ailleurs peut être un peu moindre.
+
+Rejeté [SIM] : ne plus garder les couleurs affichées et tout convertir (16,84 : la moitié des groupes n'a pas
+changé) ; grouper les couleurs par palette dans des blocs de 16 (aucun gain) ; chercher plus souvent les
+couleurs libres (aucun gain). Il reste surtout l'attente de la ST-RAM, environ 3 ms par image.

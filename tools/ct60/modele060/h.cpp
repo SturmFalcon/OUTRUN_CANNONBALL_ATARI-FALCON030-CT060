@@ -34,6 +34,9 @@ static void e256_idle() { }
 #include <mint/falcon.h>
 using namespace cannonball;
 #ifdef SPRCACHE
+#ifdef OCTETS
+#define sprcache sprcache8
+#endif
 namespace sprcache { void idle(); extern uint32_t g_hit,g_built,g_direct,g_flush,g_peak; }
 #endif
 
@@ -42,7 +45,7 @@ namespace sprcache { void idle(); extern uint32_t g_hit,g_built,g_direct,g_flush
 uint32_t g_sim_pal[256]; static uint16_t dec[320*240];
 static const uint16_t* decode(const void*p){ const uint16_t*s=(const uint16_t*)p; uint16_t pc[256]; for(int i=0;i<256;i++){uint32_t c=g_sim_pal[i]; pc[i]=((c>>27)&31)<<11|((c>>18)&63)<<5|((c>>3)&31);} for(int g=0;g<4800;g++,s+=8) for(int k=0;k<16;k++){int v=0; for(int b=0;b<8;b++) v|=((s[b]>>(15-k))&1)<<b; dec[g*16+k]=pc[v];} return dec; }
 #else
-#define decode(p) (p)
+#define decode(p) ((const uint16_t*)(p))
 #endif
 
 void* operator new(std::size_t n){ return calloc(1, n?n:1); }
@@ -84,6 +87,9 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
   config.set_fps(config.video.fps); if(!video.init(&roms,&config.video)){puts("video");return 1;}
   omusic.load_widescreen_map(config.data.res_path);
   input.init(0,0,0,0,0,0,0);
+  if(getenv("SANSTEMPS")) config.engine.freeze_timer=true;
+  if(getenv("TOUT")) outrun.cannonball_mode=Outrun::MODE_CONT;
+  FILE*fe=getenv("DUMPE")?fopen(getenv("DUMPE"),"wb"):0; int vue=0;
   uint32_t crc=0; int n=0;
   for(;;){ frame++; tick_frame=config.fps==60?(frame&1):true; 
     if(tick_frame){oinputs.tick();oinputs.do_gear();}
@@ -91,14 +97,25 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
     else { outrun.tick(tick_frame); } if(tick_frame) input.frame_done();
     if(frame%pas) continue; if(frame>n1) break;
     if(getenv("SCR")){ static int o[4]; int v[4]; for(int i=0;i<4;i++) v[i]=video.read_text8(0xe90+(i>1?8:0)+(i&1)*2)*256+video.read_text8(0xe91+(i>1?8:0)+(i&1)*2); printf("S %d %d %d %d %d\n",frame,v[0]-o[0],v[1]-o[1],v[2]-o[2],v[3]-o[3]); for(int i=0;i<4;i++)o[i]=v[i]; }
+    if(getenv("SAUTE")&&(frame/pas)%50>3) continue;
+    if(getenv("PAUSE")){ pause_engine=(frame/20)%7==3; g_quit_confirm=(frame/20)%7==5; }
+    if(getenv("MENU")){ extern int8_t g_text_dx[28]; extern int g_text_scroll_top,g_text_scroll_bot,g_text_scroll_y; const int k=(frame/pas)%64; const bool on=(frame/200)&1; for(int i=0;i<28;i++) g_text_dx[i]=on&&(i&1)?k-32:0; g_text_scroll_top=on&&k>20?5:-1; g_text_scroll_bot=on&&k>20?22:-1; g_text_scroll_y=on&&k>20?(k&7):0; }
     int m=frame>n0; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
+    if(fe){ if(oroad.stage_lookup_off!=vue||frame%600==0){fprintf(stderr,"pas %d etape %d etat %d pos %lx\n",frame,(int)oroad.stage_lookup_off,(int)outrun.game_state,(unsigned long)oroad.road_pos>>16); vue=oroad.stage_lookup_off;}
+      const int w=(frame/pas)%50; if(frame>300&&(w==0||w==3)){ const uint16_t*s=decode(phys); fwrite(px,2,320*224,fe); fwrite(s+8*320,2,320*224,fe);} }
 #ifdef SPRCACHE
     { static int nb=getenv("REPOS")?atoi(getenv("REPOS")):400; for(int i=0;i<nb;i++){ sprcache::idle(); e256_idle(); } }
 #endif
 
     if(m){ n++; const uint32_t*q=(const uint32_t*)px; const uint32_t*s=(const uint32_t*)decode(phys); for(int i=0;i<320*120;i++){crc^=s[i];crc=(crc<<5|crc>>27)*0x9E3779B1u;}
       if(getenv("CRCP")){ uint32_t c=0; for(int i=0;i<320*120;i++){c^=s[i];c=(c<<5|c>>27)*0x9E3779B1u;} printf("P %d %08lx gs %d\n",frame,(unsigned long)c,(int)outrun.game_state);}
-      if(d){ static FILE*f=fopen(d,"wb"); fwrite(px,2,320*224,f); fwrite(phys,2,320*240,f);} }
+      if(d){ static FILE*f=fopen(d,"wb"); 
+#ifdef OCTETS
+ extern uint8_t* g_px8; fwrite(g_px8,1,320*224,f);
+#else
+ fwrite(px,2,320*224,f); fwrite(phys,2,320*240,f);
+#endif
+} }
   }
   
 #ifdef ECR256
@@ -107,5 +124,6 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
 #ifdef SPRCACHE
   { using namespace sprcache; fprintf(stderr,"sprites tenus %lu construits %lu directs %lu vidages %lu pic %lu Ko\n",(unsigned long)g_hit,(unsigned long)g_built,(unsigned long)g_direct,(unsigned long)g_flush,(unsigned long)g_peak/1024); }
 #endif
+
   printf("images %d crc %08lx pos %lx x %d score %lu crash %d\n",n,(unsigned long)crc,(unsigned long)oroad.road_pos,oinitengine.car_x_pos,(unsigned long)ostats.score,ocrash.crash_state); fflush(stdout); _exit(0); }
 void Input::init(int,int*,int*,const int,int*,bool*,int*){}
