@@ -1,0 +1,148 @@
+diff --git a/src/main/atari/truecolor_asm.S b/src/main/atari/truecolor_asm.S
+index a21c08f..541915c 100644
+--- a/src/main/atari/truecolor_asm.S
++++ b/src/main/atari/truecolor_asm.S
+@@ -331,43 +331,37 @@ tv_same:
+ #if defined(TCMOTS) && defined(__mc68060__)
+ | void atari_truecolor_diffw(const uint16_t* px, uint16_t* shadow, const uint32_t* pal2,
+ |                            uint16_t* dst, uint32_t quads)
+-| [EXPÉRIMENTAL, -DTCMOTS] atari_truecolor_diff, but what is written is what differs in COLOUR,
+-| to the word: a changed pair is converted twice (new and old indices), nothing is written when
+-| both give the same colours (the road's stripes swap two indices of one colour on the first
+-| stage), and only one word when only one of the two pixels changes. The screen bus is 16 bits
+-| wide, so a word costs about half a long there, while the second conversion runs from the
+-| cache, mostly behind the previous screen writes. pal2 has one long per index, the colour in
+-| both halves: a pair is a long load and a word load, no swap of the result. The shadow must
+-| hold real indices (no 0xFFFF filler): video_falcon.cpp sends the rows that were spoiled
+-| through atari_truecolor_diff instead. quads = groups of 4 longs, 1..65536.
++| [EXPÉRIMENTAL, -DTCMOTS] atari_truecolor_diff to the word: when only one pixel of a pair has
++| another index, only that one is converted and written. The screen bus is 16 bits wide, so a
++| word costs about half a long there. pal2 has one long per index, the colour in both halves:
++| a pair is a long load and a word load, no swap of the result. The shadow must hold real
++| indices (no 0xFFFF filler): video_falcon.cpp sends the rows that were spoiled through
++| atari_truecolor_diff instead. quads = groups of 4 longs, 1..65536.
+ |
+-| d0 new pair (indices), d4 old pair, d2 new colours, d3 old ones, then the difference.
++| d0 new pair (indices), d2 its colours, d3 what differs from the old pair.
+ 	.macro	DWPAIR	off
+ 	move.l	(%a0)+,%d0
+-	cmp.l	(%a3)+,%d0
++	move.l	(%a3)+,%d3
++	cmp.l	%d3,%d0
+ 	beq.s	9f
+-	move.l	-4(%a3),%d4
+-	move.l	%d0,%d2
+ 	move.l	%d0,-4(%a3)
+-	move.l	%d4,%d3
+-	swap	%d2
+-	swap	%d3
+-	move.l	(%a1,%d2.w*4),%d2
+-	move.l	(%a1,%d3.w*4),%d3
+-	move.w	2(%a1,%d0.w*4),%d2
+-	move.w	2(%a1,%d4.w*4),%d3
+-	eor.l	%d2,%d3
+-	beq.s	9f				| other indices, same colours
++	eor.l	%d0,%d3
++	move.l	%d0,%d2
+ 	tst.w	%d3
+ 	beq.s	7f				| only the left pixel
++	swap	%d2
+ 	cmp.l	%d5,%d3
+ 	bcs.s	8f				| only the right pixel
++	move.l	(%a1,%d2.w*4),%d2
++	move.w	2(%a1,%d0.w*4),%d2
+ 	move.l	%d2,\off(%a2)
+ 	bra.s	9f
+ 7:	swap	%d2
++	move.w	2(%a1,%d2.w*4),%d2
+ 	move.w	%d2,\off(%a2)
+ 	bra.s	9f
+-8:	move.w	%d2,\off+2(%a2)
++8:	move.w	2(%a1,%d0.w*4),%d2
++	move.w	%d2,\off+2(%a2)
+ 9:
+ 	.endm
+ 	.text
+@@ -394,9 +388,8 @@ dw_loop:
+ 
+ | void atari_truecolor_diffp(const uint16_t* px, uint16_t* shadow, const uint32_t* pal2,
+ |                            uint16_t* dst, uint32_t longs, const uint32_t* old2)
+-| The same after a palette change: the old colours come from old2, the palette this screen
+-| buffer was last written with, and every pair is compared by colour (an unchanged index may
+-| have a new colour). The sky fades of a stage change then cost what really changes, not a
++| After a palette change: pairs are compared by colour. The old colours come from old2, the palette this screen
++| buffer was last written with (an unchanged index may have a new colour). The sky fades of a stage change then cost what really changes, not a
+ | whole screen.
+ 	.globl	_atari_truecolor_diffp
+ _atari_truecolor_diffp:
+diff --git a/src/main/atari/video_falcon.cpp b/src/main/atari/video_falcon.cpp
+index 9d02a28..efa13a6 100644
+--- a/src/main/atari/video_falcon.cpp
++++ b/src/main/atari/video_falcon.cpp
+@@ -74,6 +74,21 @@ extern "C" void atari_truecolor_diffp(const uint16_t* px, uint16_t* shadow, cons
+ static uint32_t pal2[S16_PALETTE_ENTRIES * 2];       // rgb565[], each colour in both halves of a long
+ static uint32_t* pal2_of[3] = { 0, 0, 0 };           // the palette each screen buffer was last written with
+ static bool pal2_stale[3] = { true, true, true };    // it differs from pal2
++// The road draws its stripes by alternating between two indices (0x400..0x43F), which on the
++// first stage are the same colour: compared by index, the whole road and verge looked new in
++// every picture. Each road index is replaced by the first one of the same colour (hwroad.cpp).
++uint16_t g_road_canon[0x40];
++bool g_road_canon_stale = true;
++void road_canon_update()
++{
++    for (int i = 0; i < 0x40; i++)
++    {
++        int j = 0;
++        while (pal2[0x400 + j] != pal2[0x400 + i]) j++;
++        g_road_canon[i] = (uint16_t)(0x400 + j);
++    }
++    g_road_canon_stale = false;
++}
+ static const uint32_t* g_old2 = 0;                   // pal2_of[] of the buffer being written if stale, else 0
+ #ifdef CIELFIXE
+ extern uint32_t g_dirty[232];                        // video.cpp: columns that may have changed since the last picture
+@@ -558,6 +573,7 @@ void Render::convert_palette(uint32_t adr, uint32_t r1, uint32_t g1, uint32_t b1
+     if (rgb565[adr] != n0 || rgb565[adr + S16_PALETTE_ENTRIES] != n1)
+         pal_dirty = true;
+ #ifdef TCMOTS
++    if (adr >= 0x400 && adr < 0x440 && rgb565[adr] != n0) g_road_canon_stale = true;
+     pal2[adr] = ((uint32_t)n0 << 16) | n0;
+     pal2[adr + S16_PALETTE_ENTRIES] = ((uint32_t)n1 << 16) | n1;
+ #endif
+diff --git a/src/main/hwvideo/hwroad.cpp b/src/main/hwvideo/hwroad.cpp
+index 4f7e5b4..1980f6b 100644
+--- a/src/main/hwvideo/hwroad.cpp
++++ b/src/main/hwvideo/hwroad.cpp
+@@ -376,8 +376,16 @@ void HWRoad::render_background_lores(uint16_t* pixels)
+ }
+ 
+ // Foreground: Render From ROM
++#ifdef TCMOTS
++extern uint16_t g_road_canon[0x40];     // atari/video_falcon.cpp: one index per colour
++extern bool g_road_canon_stale;
++void road_canon_update();
++#endif
+ void HWRoad::render_foreground_lores(uint16_t* pixels)
+ {
++#ifdef TCMOTS
++    if (g_road_canon_stale) road_canon_update();
++#endif
+     int x, y;
+     uint16_t* roadram = ramBuff;
+     
+@@ -433,6 +441,15 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
+         color_table[0x13] = ((data1 & 0x200) != 0) ? color_table[0x10] : (color_offset2 ^ 0x10 ^ bgcolor);
+         color_table[0x17] = color_offset1 ^ 0x0e ^ ((color1 >> 7) & 1);
+ 
++#ifdef TCMOTS
++        for (int i = 0; i < 4; i++)
++        {
++            color_table[i]        = g_road_canon[color_table[i] & 0x3f];
++            color_table[0x10 + i] = g_road_canon[color_table[0x10 + i] & 0x3f];
++        }
++        color_table[0x07] = g_road_canon[color_table[0x07] & 0x3f];
++        color_table[0x17] = g_road_canon[color_table[0x17] & 0x3f];
++#endif
+         // Shift road dependent on whether we are in widescreen mode or not
+         uint16_t s16_x = 0x5f8 + config.s16_x_off;
+ 

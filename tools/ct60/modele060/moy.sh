@@ -1,0 +1,1 @@
+bash /home/user/w/m/ab.sh "$@" | awk '{t=$1;sub(/^r_/,"",t);split(t,a,".");k=a[1];s[k]+=$7;r[k]+=$3;e[k]+=$5;n[k]++;q=a[2]"."a[3]; c[q,k]=$12; qs[q]=1; d[q]=d[q]" "k":"$7} END{for(q in qs){m="";ok="IDENTIQUE";for(k in s){if(m!=""&&c[q,k]!=m)ok="DIFFERENT";m=c[q,k]} print q,d[q],ok} for(k in s)printf "%s rendu %.2f ecran %.2f total %.2f\n",k,r[k]/n[k],e[k]/n[k],s[k]/n[k]}'
