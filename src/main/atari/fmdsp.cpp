@@ -14,7 +14,12 @@ FmDsp fmdsp;
 #include <mint/falcon.h>
 #include <mint/cookie.h>
 #include "hwaudio/ym2151.hpp"
-#ifdef SND24
+#if defined(SNDDSP)
+#include "atari/snd_dsp_p56.h"    // [EXPÉRIMENTAL] the DSP plays the sound itself
+#define fm_dsp_p56       snd_dsp_p56
+#define FM_DSP_P56_WORDS SND_DSP_P56_WORDS
+#include "frontend/config.hpp"
+#elif defined(SND24)
 #include "atari/fm_dsp24_p56.h"   // [EXPÉRIMENTAL] 1024-frame output buffers (24585 Hz)
 #else
 #include "atari/fm_dsp_p56.h"
@@ -35,9 +40,13 @@ void ym2151_reset_voices();
 
 // DSP host port: status (bit 0 a word to read, bit 1 room to write); a long written at
 // $FFA204 sends its low 24 bits; a word read at $FFA206 takes the low 16 bits of a word.
+#ifndef FMDSP_SIM   // (tools/fmdsp/sndlog.cpp replaces them to record what is sent)
+#define HOST_ICR  (*(volatile uint8_t*)0xffffa200L)
 #define HOST_ISR  (*(volatile uint8_t*)0xffffa202L)
+#define HOST_RXH  (*(volatile uint8_t*)0xffffa205L)
 #define HOST_TX   (*(volatile uint32_t*)0xffffa204L)
 #define HOST_RX16 (*(volatile int16_t*)0xffffa206L)
+#endif
 
 static inline uint32_t hz200() { return *(volatile uint32_t*)0x4BAL; }   // supervisor mode
 
@@ -71,6 +80,35 @@ static OpSnap op_snap(int i)
 
 static void write_hook(int r, int v) { fmdsp.reg_written(r, v); }
 
+#if defined(SNDDSP) && !defined(FMDSP_SIM)
+#define SND16REG(a) (*(volatile uint16_t*)(a))
+#define SND8REG(a)  (*(volatile uint8_t*)(a))
+// The DAC listens to the DSP (on) or to the DMA (off), on the 25.175 MHz clock without
+// handshake, at the prescaler start_audio() chose. Same registers as the ports whose DSP
+// sound was heard on the real machine. Devconnect() alone leaves the DSP's output tristated.
+static void dac_from_dsp(bool on)
+{
+    if (on)
+    {
+        SND16REG(0xffff8900L) = 0;                                          // DMA stopped
+        Dsptristate(1, 0);
+        SND16REG(0xffff8930L) = (SND16REG(0xffff8930L) & 0xff0f) | 0x0090;  // DSP transmit
+        SND16REG(0xffff8932L) = (SND16REG(0xffff8932L) & 0x9fff) | 0x2000;  // DAC <- DSP
+        int k = (98340 + config.sound.rate / 2) / config.sound.rate - 1;    // 7 = 12292 Hz
+        if (k < 1) k = 1;
+        if (k > 11) k = 11;
+        SND8REG(0xffff8935L) = (uint8_t)k;
+    }
+    else
+    {
+        SND16REG(0xffff8932L) = SND16REG(0xffff8932L) & 0x9fff;             // DAC <- DMA
+        Dsptristate(0, 0);
+    }
+}
+#else
+#define dac_from_dsp(on)
+#endif
+
 bool FmDsp::start()
 {
     if (running) return true;
@@ -82,10 +120,10 @@ bool FmDsp::start()
         return false;
     }
     Dsp_ExecProg((char*)fm_dsp_p56, (long)FM_DSP_P56_WORDS, Dsp_RequestUniqueAbility());
-#if defined(SNDHW_RESET) || defined(SNDNATIVE)
+#if defined(SNDHW_RESET) || defined(SNDNATIVE) || defined(SNDDSP)
     // [EXPERIMENTAL] host port interrupts off: the exchange polls, an interrupt left enabled by
     // another program would fire for every word.
-    *(volatile uint8_t*)0xffffa200L = 0;
+    HOST_ICR = 0;
 #endif
 
     // set-up event: the tables, then the envelope timing; the program answers $FA5E00
@@ -102,7 +140,7 @@ bool FmDsp::start()
     if (ok) { ok = wait_isr(2); HOST_TX = ym2151_eg_timer_overflow(); }
     if (ok && wait_isr(1))
     {
-        const uint32_t ack = ((uint32_t)*(volatile uint8_t*)0xffffa205L << 16) | (uint16_t)HOST_RX16;
+        const uint32_t ack = ((uint32_t)HOST_RXH << 16) | (uint16_t)HOST_RX16;
         ok = ack == 0xfa5e00;
     }
     else ok = false;
@@ -112,6 +150,10 @@ bool FmDsp::start()
         broken = true;
         return false;
     }
+    dac_from_dsp(true);
+#ifdef SNDDSP
+    steps_sent = 0;
+#endif
     ym2151_reset_voices();   // the DSP program starts with every voice silent
     prev_frames = 0;
     full_sync = true;
@@ -128,6 +170,7 @@ void FmDsp::stop()
     ym2151_write_hook = 0;
     running = false;
     queued = 0;
+    dac_from_dsp(false);
     Dsp_Unlock();
 }
 
@@ -264,6 +307,50 @@ const int16_t* FmDsp::step(uint32_t frames)
     }
     return out;
 }
+
+#ifdef SNDDSP
+// HF3 changes when the DSP starts a step: the one sent last must be started. HF2: it needs one more.
+bool FmDsp::hungry() const
+{
+    const uint8_t isr = HOST_ISR;
+    return (((isr >> 4) ^ steps_sent) & 1) == 0 && (isr & 8);
+}
+
+void FmDsp::play(uint32_t frames, const int32_t* pcm)
+{
+    if (!running) return;
+    flush();
+    steps_sent++;
+    put(0x040000 | (pcm ? 0x8000 : 0) | frames);
+    if (!send_queue() || !pcm) return;
+    for (uint32_t i = 0; i < frames; i++)
+    {
+        // The two sums are packed as left * 65536 + right (right signed): the 12 top bits of
+        // each are enough, one 24-bit word per frame.
+        const int32_t s = pcm[i];
+        const int32_t r = (int16_t)s;
+        const uint32_t w = (((uint32_t)(s - r) >> 8) & 0xfff000) | (((uint32_t)r >> 4) & 0xfff);
+        if (!(HOST_ISR & 2) && !wait_isr(2)) { fail(); return; }
+        HOST_TX = w;
+    }
+}
+
+bool FmDsp::stats(uint32_t* underruns, uint32_t* idle)
+{
+    if (!running) return false;
+    put(0x060000);
+    if (!send_queue()) return false;
+    uint32_t v[2];
+    for (int i = 0; i < 2; i++)
+    {
+        if (!wait_isr(1)) return false;
+        v[i] = (uint32_t)HOST_RXH << 16;
+        v[i] |= (uint16_t)HOST_RX16;
+    }
+    *underruns = v[0]; *idle = v[1];
+    return true;
+}
+#endif
 
 #ifdef STAGEPROF
 uint32_t g_dspwait_n = 0, g_dspwait_max = 0;

@@ -66,6 +66,9 @@ struct PcmCh
     int16_t* tab;  uint32_t stopped;
 };
 extern "C" uint32_t atari_pcm_channel(PcmCh* c);
+#ifdef SNDDSP
+extern "C" void atari_pcm_run32(const uint8_t* rom, int32_t* buf, uint32_t addr, uint32_t inc, int32_t vol, uint32_t count);
+#endif
 #endif
 
 SegaPCM::SegaPCM(uint32_t clock, RomLoader* rom, uint8_t* ram, int32_t bank)
@@ -251,3 +254,53 @@ void SegaPCM::stream_update()
     }
 #endif
 }
+
+#ifdef SNDDSP
+const int32_t* SegaPCM::stream_update32()
+{
+    int32_t* buf = (int32_t*)get_buffer();      // frame_size stereo frames = as many longs
+    bool any = false;
+    for (int ch = 0; ch < 16; ch++)
+    {
+        uint8_t* regs = ram + 8 * ch;
+        if (regs[0x86] & 1) continue;
+        if (!any) { SoundChip::clear_buffer(); any = true; }
+
+        const uint8_t* rom = pcm_rom + ((regs[0x86] & bankmask) << bankshift);
+        uint32_t addr = (regs[0x85] << 16) | (regs[0x84] << 8) | low[ch];
+        const uint32_t loop = (regs[0x05] << 16) | (regs[0x04] << 8);
+        const uint32_t end = (uint8_t)(regs[0x06] + 1);
+        const uint32_t inc = inc_tab[regs[7]];
+        const int32_t vol = ((int32_t)regs[2] << 16) + regs[3];
+
+        // The channel is played in runs without any test inside: up to the end bank, or up to
+        // where the 24-bit address wraps.
+        uint32_t n = frame_size;
+        int32_t* p = buf;
+        while (n)
+        {
+            if ((addr >> 16) == end)
+            {
+                if (regs[0x86] & 2) { regs[0x86] |= 1; break; }
+                addr = loop;     // (the sample at the loop address is played even in the end bank)
+            }
+            uint32_t run = 1;
+            if ((addr >> 16) != end)
+            {
+                const uint32_t stop = (addr >> 16) < end ? end << 16 : 0x1000000;
+                const uint32_t left = stop - addr;
+                if (inc * n <= left) run = n;
+                else run = (left + inc - 1) / inc;
+            }
+            atari_pcm_run32(rom, p, addr, inc, vol, run);
+            addr = (addr + inc * run) & 0xffffff;
+            p += run;
+            n -= run;
+        }
+        regs[0x84] = addr >> 8;
+        regs[0x85] = addr >> 16;
+        low[ch] = regs[0x86] & 1 ? 0 : addr;
+    }
+    return any ? buf : 0;
+}
+#endif

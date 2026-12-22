@@ -1,0 +1,1 @@
+cd /home/user/w/m/rs; for t in "a 1 0x81" "b 2 0x82" "c 1 0x85" "d 0 0xa5"; do set -- $t; (SNDLOG=$1.log SNDCMD=$3 QEMU_CPU=m68040 qemu-m68k ../${B:-h_snd} 0 ${N:-3000} $2 1 > $1.txt 2>&1; tail -2 $1.txt) & done; wait

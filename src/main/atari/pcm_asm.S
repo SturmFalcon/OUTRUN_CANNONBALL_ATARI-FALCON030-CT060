@@ -114,3 +114,55 @@ pc_done:
 	move.l	%d1,%d0
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
+
+#ifdef SNDDSP
+| void atari_pcm_run32(const uint8_t* rom, int32_t* buf, uint32_t addr, uint32_t inc,
+|                      int32_t vol, uint32_t count);   (SegaPCM::stream_update32())
+| buf[i] += (rom[addr >> 8] - 128) * vol; addr += inc. No end test: the caller splits.
+| Two samples at a time, so that no address register is used right after it was computed.
+| d0/d3 indices, d1 addr, d2/d6 samples, d4 inc, d5 vol, d7 count, a2 128 * vol.
+	.globl	_atari_pcm_run32
+_atari_pcm_run32:
+	movem.l	%d2-%d7/%a2,-(%sp)		| 7 regs = 28 bytes
+	move.l	32(%sp),%a0
+	move.l	36(%sp),%a1
+	move.l	40(%sp),%d1
+	move.l	44(%sp),%d4
+	move.l	48(%sp),%d5
+	move.l	52(%sp),%d7
+	move.l	%d5,%d0
+	lsl.l	#7,%d0
+	move.l	%d0,%a2
+	lsr.l	#1,%d7
+	bcc.s	2f
+	move.l	%d1,%d0				| odd one first
+	lsr.l	#8,%d0
+	moveq	#0,%d2
+	add.l	%d4,%d1
+	move.b	(%a0,%d0.l),%d2
+	muls.l	%d5,%d2
+	sub.l	%a2,%d2
+	add.l	%d2,(%a1)+
+2:	tst.l	%d7
+	beq.s	9f
+1:	move.l	%d1,%d0
+	add.l	%d4,%d1
+	lsr.l	#8,%d0
+	move.l	%d1,%d3
+	moveq	#0,%d2
+	lsr.l	#8,%d3
+	moveq	#0,%d6
+	move.b	(%a0,%d0.l),%d2
+	add.l	%d4,%d1
+	move.b	(%a0,%d3.l),%d6
+	muls.l	%d5,%d2
+	muls.l	%d5,%d6
+	sub.l	%a2,%d2
+	sub.l	%a2,%d6
+	add.l	%d2,(%a1)+
+	add.l	%d6,(%a1)+
+	subq.l	#1,%d7
+	bne.s	1b
+9:	movem.l	(%sp)+,%d2-%d7/%a2
+	rts
+#endif

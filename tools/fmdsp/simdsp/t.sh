@@ -1,0 +1,4 @@
+cd /home/user/outrun_cannonball_atari-falcon030-ct060/tools/fmdsp; a56 -o /tmp/snd.lod snd_dsp.asm > /tmp/a.txt 2>&1; grep -E "^errors|^warn" /tmp/a.txt|tail -2; grep -iE -A1 "error:|warning:|line [0-9]+:" /tmp/a.txt | head -20
+python3 lod2h.py /tmp/snd.lod ../../src/main/atari/snd_dsp_p56.h snd_dsp_p56; bash /home/user/w/dsim/mk.sh 2>&1 | grep error
+GA=$(grep -oP "P:\K[0-9A-F]+(?= [0-9A-F]+ gt_idle)" /tmp/a.txt); GB=$(grep -oP "P:\K[0-9A-F]+(?= [0-9A-F]+ getp)" /tmp/a.txt); echo "fin interne $(grep -oP "P:\K[0-9A-F]+(?= +start$)" /tmp/a.txt) $GA $GB"
+cd /home/user/w/m/rs; for x in ${L:-a b c d}; do (UND=1 CH=1 timeout 100 ../../dsim/sim $x.log $GA $GB $x.raw > s_$x.txt; echo "$x $(grep -c manque s_$x.txt) $(grep manque s_$x.txt | awk '{split($3,a,"=");if(a[2]>1500)print}' | head -3) $(tail -3 s_$x.txt)")& done; wait 2>/dev/null

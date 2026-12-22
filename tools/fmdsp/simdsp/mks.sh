@@ -1,0 +1,7 @@
+# mk.sh TAG SRC [-D...] : moteur + rendu compiles pour QEMU-user (68060)
+T=$1; S=$2; shift 2; cd /home/user/w/m; O=o_$T; mkdir -p $O
+CF="-mcpu=68060 -O2 -w -fomit-frame-pointer -std=gnu++11 -fno-pic -fno-pie -fno-strict-aliasing -Ishim -I$S/src/main -DPLATFORM_ATARI -DPLATFORM_FALCON -DROMD=\"/home/user/w/roms\" -DRESD=\"$S/res\" $*"
+L=$(grep -oE 'SRC\)/[A-Za-z0-9_/]+\.cpp' $S/Makefile.atari | sed 's|SRC)/||' | sort -u | grep -v '^atari/\|main_atari\|ffeedback')
+for f in $L atari/video_falcon.cpp atari/options.cpp atari/screenshot.cpp atari/fmdsp.cpp; do echo $f; done | xargs -P4 -I{} sh -c 'm68k-linux-gnu-g++ '"$(printf '%q ' $CF)"' $([ {} = atari/fmdsp.cpp ] && echo -D__MINT__ -DC__SND=9 -DC_FOUND=0 -DSND_DSP=8) -c '$S'/src/main/{} -o '$O'/$(echo {} | tr / _).o || echo FAIL {}'
+for a in $S/src/main/atari/{pcm,road,sprite_asm030,sprite,tile,truecolor,stpump}*.S; do b=$O/$(basename $a).o; m68k-linux-gnu-gcc -mcpu=68060 $* -c $a -o $b || continue; m68k-linux-gnu-nm $b | awk '$NF ~ /^_/ {print $NF" "substr($NF,2)}' | sort -u > $O/syms; m68k-linux-gnu-objcopy --redefine-syms=$O/syms $b; done
+m68k-linux-gnu-g++ $CF -c stub3.cpp -o $O/stub2.o; m68k-linux-gnu-g++ $CF -c sndhook.cpp -o $O/sndhook.o && m68k-linux-gnu-g++ $CF -c hs.cpp -o $O/h.o && m68k-linux-gnu-g++ -static -no-pie $O/*.o -o h_$T -z noexecstack -Wl,--defsym=modplayer=0,--defsym=_ZN9ModPlayer4loadEPKcj=0 && m68k-linux-gnu-nm h_$T | awk '$2=="t"||$2=="T"' | sort > h_$T.sym

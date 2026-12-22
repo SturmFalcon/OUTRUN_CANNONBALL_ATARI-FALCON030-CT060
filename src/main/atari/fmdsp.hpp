@@ -54,6 +54,19 @@ public:
     // step, a silent one, or the DSP stopped answering - then stopped).
     const int16_t* step(uint32_t frames);
 
+#ifdef SNDDSP
+    // [EXPÉRIMENTAL] -DSNDDSP: the DSP plays the sound itself (tools/fmdsp/snd_dsp.asm). It adds
+    // the PCM chip's output to the FM, feeds the DAC and never answers: no wait, no sample read
+    // back, no DMA buffer in ST-RAM. The sound interrupt sends a step when hungry() says so.
+    bool hungry() const;
+    // One game step: what changed in the FM chip, then the PCM chip's output (one long per
+    // frame, left * 65536 + right, see SegaPCM::stream_update32(); 0 = silent).
+    void play(uint32_t frames, const int32_t* pcm);
+    // Test aid: underruns and idle loops of the DSP since the last call.
+    bool stats(uint32_t* underruns, uint32_t* idle);
+    uint32_t steps_sent;         // steps sent since the program was started
+#endif
+
 #ifdef SND24
     static const uint32_t MAX_FRAMES = 1024;  // the DSP's output buffers (fm_dsp24_p56.h)
 #else

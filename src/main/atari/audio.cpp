@@ -299,6 +299,14 @@ void Audio::irq_step()
 {
     if (!sound_enabled || !osoundint.ym || !osoundint.pcm) return;
     const uint32_t now = *(volatile uint32_t*)0x4BAL * 3;    // 1/600 s
+#ifdef SNDDSP
+    if (fmdsp.active())
+    {
+        if (!fmdsp.hungry()) return;             // the DSP has enough sound for now
+        irq_next = now;
+    }
+    else
+#endif
     if (dsp_replay.active() || dspmod.active())
     {
         // the DAC listens to the DSP: one step per 1/30 s of real time
@@ -370,6 +378,25 @@ void Audio::tick_now()
 {
     if (!sound_enabled) return;
 
+#ifdef SNDDSP
+    // [EXPÉRIMENTAL] The DSP mixes the FM and the PCM sound and plays the result: the 68k sends
+    // one word per frame and has nothing else to do.
+    if (irq_on && use_fmdsp())
+    {
+        T_MARK(p0);
+        const int32_t* pcm = osoundint.pcm->stream_update32();
+#ifdef AUDIO_TIMING
+        g_t_pcm += fine_time() - p0;
+#endif
+        osoundint.ym->skip_frame();              // timers only
+        T_MARK(p1);
+        fmdsp.play(osoundint.pcm->buffer_size / 2, pcm);
+#ifdef AUDIO_TIMING
+        g_t_fm += fine_time() - p1;
+#endif
+        return;
+    }
+#endif
     uint32_t a0 = PERF_NOW();
     T_MARK(m0);
     osoundint.pcm->stream_update();
@@ -602,6 +629,9 @@ void Audio::service_now()
 #endif
 #ifndef DMA_ONESHOT
     if (!sound_enabled || dsp_replay.active() || dspmod.active()) return;
+#ifdef SNDDSP
+    if (irq_on && fmdsp.active()) return;        // the DSP plays
+#endif
     if (!dma_busy())
     {
         // Not running (start, or the DSP had the DAC): start on the oldest queued buffer, in loop mode.

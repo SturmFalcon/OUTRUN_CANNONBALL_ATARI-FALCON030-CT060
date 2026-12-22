@@ -30,6 +30,11 @@ public:
     ~SegaPCM();
     void init(int32_t rate, int32_t fps);
     void stream_update();
+#ifdef SNDDSP
+    // The same output as one long per frame, left * 65536 + right: one multiplication per
+    // sample instead of two table look-ups. 0 when no channel plays.
+    const int32_t* stream_update32();
+#endif
 
 private:
     // PCM Chip Emulation
