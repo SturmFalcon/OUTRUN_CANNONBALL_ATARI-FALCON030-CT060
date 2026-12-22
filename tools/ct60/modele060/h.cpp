@@ -28,6 +28,14 @@
 #include <mint/osbind.h>
 #include <mint/falcon.h>
 using namespace cannonball;
+#ifdef ECR256
+#include "atari/video256.hpp"
+uint32_t g_sim_pal[256]; static uint16_t dec[320*240];
+static const uint16_t* decode(const void*p){ const uint16_t*s=(const uint16_t*)p; uint16_t pc[256]; for(int i=0;i<256;i++){uint32_t c=g_sim_pal[i]; pc[i]=((c>>27)&31)<<11|((c>>18)&63)<<5|((c>>3)&31);} for(int g=0;g<4800;g++,s+=8) for(int k=0;k<16;k++){int v=0; for(int b=0;b<8;b++) v|=((s[b]>>(15-k))&1)<<b; dec[g*16+k]=pc[v];} return dec; }
+#else
+#define decode(p) (p)
+#endif
+
 void* operator new(std::size_t n){ return calloc(1, n?n:1); }
 void* operator new[](std::size_t n){ return calloc(1, n?n:1); }
 void operator delete(void*p) noexcept { free(p);} void operator delete[](void*p) noexcept { free(p);}
@@ -45,8 +53,12 @@ void VsetScreen(long,long p,short,short){ if(p!=-1) phys=(void*)p; }
 void __attribute__((noinline)) m_deb(void){__asm__ volatile("nop");} void __attribute__((noinline)) m_compose(void){__asm__ volatile("nop");}
 void __attribute__((noinline)) m_c2p(void){__asm__ volatile("nop");} void __attribute__((noinline)) m_fin(void){__asm__ volatile("nop");}
 }
-bool g_vsync_on=false; uint32_t g_present_vbl=0; void(*g_vsync_idle)()=0; volatile uint32_t g_vbl=0;
-void vsync_queue(const void*b,uint32_t,void(*)()){ phys=b; }
+bool g_vsync_on=true; uint32_t g_present_vbl=0; void(*g_vsync_idle)()=0; volatile uint32_t g_vbl=0;
+void vsync_queue(const void*b,uint32_t,void(*)()){ phys=b;
+#ifdef ECR256
+ e256_vbl();
+#endif
+}
 Input input; Input::Input(){memset(this,0,sizeof *this);} Input::~Input(){}
 bool Input::is_pressed(presses p){return keys[p];} bool Input::is_pressed_clear(presses p){bool r=keys[p];keys[p]=false;return r;} bool Input::has_pressed(presses p){return keys[p]&&!keys_old[p];}
 static int conduite=0;
@@ -71,9 +83,13 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
     if(frame%pas) continue; if(frame>n1) break;
     if(getenv("SCR")){ static int o[4]; int v[4]; for(int i=0;i<4;i++) v[i]=video.read_text8(0xe90+(i>1?8:0)+(i&1)*2)*256+video.read_text8(0xe91+(i>1?8:0)+(i&1)*2); printf("S %d %d %d %d %d\n",frame,v[0]-o[0],v[1]-o[1],v[2]-o[2],v[3]-o[3]); for(int i=0;i<4;i++)o[i]=v[i]; }
     int m=frame>n0; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
-    if(m){ n++; const uint32_t*q=(const uint32_t*)px; const uint32_t*s=(const uint32_t*)phys; for(int i=0;i<320*120;i++){crc^=s[i];crc=(crc<<5|crc>>27)*0x9E3779B1u;}
+    if(m){ n++; const uint32_t*q=(const uint32_t*)px; const uint32_t*s=(const uint32_t*)decode(phys); for(int i=0;i<320*120;i++){crc^=s[i];crc=(crc<<5|crc>>27)*0x9E3779B1u;}
       if(getenv("CRCP")){ uint32_t c=0; for(int i=0;i<320*120;i++){c^=s[i];c=(c<<5|c>>27)*0x9E3779B1u;} printf("P %d %08lx gs %d\n",frame,(unsigned long)c,(int)outrun.game_state);}
       if(d){ static FILE*f=fopen(d,"wb"); fwrite(px,2,320*224,f); fwrite(phys,2,320*240,f);} }
   }
+  
+#ifdef ECR256
+  fprintf(stderr,"e256 collectes %lu manques %lu\n",(unsigned long)g_e256_gc,(unsigned long)g_e256_short);
+#endif
   printf("images %d crc %08lx pos %lx x %d score %lu crash %d\n",n,(unsigned long)crc,(unsigned long)oroad.road_pos,oinitengine.car_x_pos,(unsigned long)ostats.score,ocrash.crash_state); fflush(stdout); _exit(0); }
 void Input::init(int,int*,int*,const int,int*,bool*,int*){}

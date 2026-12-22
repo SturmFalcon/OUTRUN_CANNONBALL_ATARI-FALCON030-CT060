@@ -47,3 +47,23 @@ bruitages). Sortie du jeu propre (Pterm 0, DAC et DSP rendus).
 Pistes écartées sans les programmer : garder le décor dessiné et le faire défiler (les deux couches
 ne bougent ensemble que sur 5 à 8 % des images [SIM]) ; remplir le ciel en move16 (0,2 ms au mieux).
 Pas encore essayé : ciel et décor en une passe (au plus 1,3 ms, et seulement quand ça défile).
+
+## Écran 256 couleurs, image identique (ECR256), 2026-12-22 16:05 (Paris)
+
+`couleurs.c` : 152 couleurs au plus par image, 8 700 images, trois conduites [SIM].
+
+| version | rendu | écran | total [SIM] | longs écrits en ST-RAM |
+|---|---|---|---|---|
+| référence 16 bits | 12,87 | 15,53 | 28,39 | 15 500 |
+| ECR256, blocs entiers | 12,88 | 12,62 | 25,49 | 8 500 |
+| + SPR_RECIP + CIELFIXE + seuls les longs changés | 10,89 | 11,21 | 22,10 | 5 600 |
+
+0 image différente sur 3 x 1500. [H] écran 15,9 ms contre 14,3 (CS2) et 10,8 (référence), 0 rangée
+fausse sur 100 images, sortie propre. **Pourquoi Hatari dit le contraire :** il tourne ici à 28 MHz
+mesurés, le vrai CT60 à 89 [RCT60] : le calcul y coûte trois fois trop par rapport aux écritures.
+
+À savoir : quand les 254 couleurs sont toutes prises (2 fois sur 3000 pas), `collect()` relit les trois
+images, quelques ms d'un coup. Bleu et rouge : 5 bits placés en haut des 6 du Videl.
+
+Piste suivante, comptée : 89 à 94 % de la surface des sprites est une forme déjà dessinée à la même
+taille ; tout garder tient en 9 à 17 millions de points. Les sprites coûtent 6 à 9 ms [RCT60].
