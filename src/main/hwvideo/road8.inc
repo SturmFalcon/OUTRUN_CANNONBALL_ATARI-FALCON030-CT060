@@ -3,6 +3,8 @@
     Same pixels as render_foreground_lores(), at full resolution.
     Copyright (c) port authors. See license.txt for more details.
 ***************************************************************************/
+#include <cstdlib>
+
 // d[i] = tab[s[i]]
 static inline void road8_one(uint8_t* d, const uint8_t* s, const uint8_t* tab, int n)
 {
