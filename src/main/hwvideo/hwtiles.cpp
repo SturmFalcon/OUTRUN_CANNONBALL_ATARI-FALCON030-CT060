@@ -536,6 +536,154 @@ void hwtiles::render_text_layer(uint16_t* buf, uint8_t priority_draw)
     }
 }
 
+#ifdef BANDES
+// [EXPÉRIMENTAL] -DBANDES: the same layers, a few rows at a time (video.cpp, compose_band). What
+// does not depend on the row is worked out once per picture by prepare_bands(); the text layer,
+// mostly empty, becomes a list of its characters.
+struct TileLayerBands
+{
+    int nvis, yscroll;
+    const uint8_t* rows[64][2];     // map words of tile row my, left and right page
+    uint8_t mx[64], off[64];
+    int16_t x[64];
+};
+static TileLayerBands tlb[2];
+struct TextCell { int16_t x; uint16_t code; uint16_t colour; };
+static TextCell text_cell[28 * 40];
+static int16_t text_row[29];
+static unsigned char band_rows[232];    // rows of the band the clipping routine may draw
+
+void hwtiles::prepare_bands()
+{
+    for (int p = 0; p < 2; p++)
+    {
+        TileLayerBands& t = tlb[p];
+        const uint16_t EffPage = page[p];
+        uint16_t xScroll = scroll_x[p];
+        uint16_t yScroll = scroll_y[p];
+        if ((xScroll & 0x8000) != 0)
+            xScroll = (text_ram[0xf80 + (0x40 * p) + 0] << 8) | text_ram[0xf80 + (0x40 * p) + 1];
+        if ((yScroll & 0x8000) != 0)
+            yScroll = (text_ram[0xf16 + (0x40 * p) + 0] << 8) | text_ram[0xf16 + (0x40 * p) + 1];
+        t.nvis = 0;
+        for (int mx = 0; mx < 128 && t.nvis < 64; mx++)
+        {
+            int16_t xx = 8 * mx;
+            xx -= (x_clamp - xScroll) & 0x3ff;
+            if (xx < -x_clamp) xx += 1024;
+            if (xx > -8 && xx < s16_width_noscale)
+            {
+                t.mx[t.nvis] = (uint8_t)mx;  t.off[t.nvis] = (uint8_t)((2 * mx) & 0x7f);  t.x[t.nvis] = xx;
+                t.nvis++;
+            }
+        }
+        t.yscroll = yScroll & 0x1ff;
+        for (int my = 0; my < 64; my++)
+        {
+            const uint32_t rowofs = (128 * my) & 0xfff;
+            t.rows[my][0] = tile_ram + 4096 * ((EffPage >> (my < 32 ? 0 : 8)) & 0x0f) + rowofs;
+            t.rows[my][1] = tile_ram + 4096 * ((EffPage >> (my < 32 ? 4 : 12)) & 0x0f) + rowofs;
+        }
+    }
+    int n = 0;
+    for (int my = 0; my < 28; my++)
+    {
+        text_row[my] = (int16_t)n;
+        const u16_alias* w = (const u16_alias*)(text_ram + my * 128 + 2 * 24);
+        for (int k = 0; k < 40; k++)
+        {
+            const uint32_t d = w[k];
+            if (!(d & 0x8000)) continue;                       // priority 1, the only one drawn
+            const uint32_t code = ((d & 0x1ff) + tile_banks[0] * 0x1000) & (NUM_TILES - 1);
+            if (code == 0) continue;
+            text_cell[n].x = (int16_t)(8 * k);  text_cell[n].code = (uint16_t)code;  text_cell[n].colour = (uint16_t)(((d >> 9) & 7) << 3);
+            n++;
+        }
+    }
+    text_row[28] = (int16_t)n;
+}
+
+// Bands end on a tile row of the foreground layer, so that most tiles are drawn whole.
+int hwtiles::band_end(int y0, int rows)
+{
+    const int phase = (tlb[0].yscroll + y0) & (rows - 1);     // rows: a power of two
+    const int y1 = y0 + rows - phase;
+    return y1 > S16_HEIGHT ? S16_HEIGHT : y1;
+}
+
+void hwtiles::render_band_tiles(uint16_t* buf, int page_index, int y0, int y1)
+{
+    const TileLayerBands& t = tlb[page_index];
+    const int W = config.s16_width;
+    const uint32_t bank12[2] = { (uint32_t)tile_banks[0] << 12, (uint32_t)tile_banks[1] << 12 };
+    const int16_t x_max = s16_width_noscale - 8;
+    bool any = false;
+    for (int y = y0; y < y1; y++) { band_rows[y] = g_tile_draw[y]; any |= g_tile_draw[y] != 0; }
+    if (any)
+    {
+        g_clip_rows = band_rows;
+        for (int y = y0 - ((t.yscroll + y0) & 7); y < y1; y += 8)
+        {
+            const int my = ((t.yscroll + y) >> 3) & 63;
+            const bool row_inside = y > 7 && y <= (S16_HEIGHT - 8);
+            uint32_t m = y >= 0 ? g_tile_mask8[y] : 0xff;
+            if (y < y0)     m &= 0xffu << (y0 - y);
+            if (y + 8 > y1) m &= 0xffu >> (y + 8 - y1);
+            if (m == 0) continue;
+            uint16_t* row = buf + y * W;
+            const uint8_t* const row_l = t.rows[my][0];
+            const uint8_t* const row_r = t.rows[my][1];
+            for (int k = 0; k < t.nvis; k++)
+            {
+                const uint32_t Data = *(const u16_alias*)((t.mx[k] < 64 ? row_l : row_r) + t.off[k]);
+                if (Data & 0x8000) continue;                   // priority 0, the only one drawn
+                const uint32_t Code = (bank12[(Data >> 12) & 1] | (Data & 0xfff)) & (NUM_TILES - 1);
+                if (Code == 0) continue;
+                const uint32_t pal = ((Data >> 6) & 0x7f) << 3;
+                const int16_t x = t.x[k];
+                if (row_inside && x > 7 && x < x_max)
+                {
+                    if (m == 0xFF) TILE8(row + x, Code, pal, W * 2);
+                    else           TILE8M(row + x, Code, pal, W * 2, m);
+                }
+                else
+                    atari_tile8_clip(buf, tiles + (Code << 3), pal, W * 2, x, y, W, S16_HEIGHT);
+            }
+        }
+    }
+    for (int y = y0; y < y1; y++) band_rows[y] = 0;
+}
+
+void hwtiles::render_band_text(uint16_t* buf, int y0, int y1)
+{
+    const int r0 = y0 >> 3, r1 = (y1 - 1) >> 3;
+    if (text_row[r0] == text_row[r1 + 1]) return;
+    const int W = config.s16_width;
+    for (int y = y0; y < y1; y++) band_rows[y] = 1;
+    g_clip_rows = band_rows;
+    for (int my = r0; my <= r1; my++)
+    {
+        const int y = 8 * my;
+        uint32_t m = 0xff;
+        if (y < y0)     m &= 0xffu << (y0 - y);
+        if (y + 8 > y1) m &= 0xffu >> (y + 8 - y1);
+        for (int k = text_row[my]; k < text_row[my + 1]; k++)
+        {
+            const TextCell& c = text_cell[k];
+            const uint32_t Code = c.code;
+            if (c.x > 7 && c.x < (s16_width_noscale - 8) && y > 7 && y <= (S16_HEIGHT - 8))
+            {
+                if (m == 0xFF) TILE8(buf + y * W + c.x + config.s16_x_off, Code, (uint32_t)c.colour, W * 2);
+                else           TILE8M(buf + y * W + c.x + config.s16_x_off, Code, (uint32_t)c.colour, W * 2, m);
+            }
+            else
+                atari_tile8_clip(buf, tiles + (Code << 3), (uint32_t)c.colour, W * 2, c.x + config.s16_x_off, y, W, S16_HEIGHT);
+        }
+    }
+    for (int y = y0; y < y1; y++) band_rows[y] = 0;
+}
+#endif
+
 #else // generic versions
 void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t priority_draw)
 {

@@ -59,6 +59,9 @@ static void spr_build(const uint32_t* sprites, uint32_t n);
 
 hwsprites::hwsprites()
 {
+#ifdef BANDES
+    collect = false;
+#endif
     ram     = ramA;
     ramBuff = ramB;
 }
@@ -339,6 +342,50 @@ static void spr_build(const uint32_t* sprites, uint32_t n)
 #endif
 #endif
 #include "atari/options.hpp"   // g_row_draw: rows drawn in a picture (vscale option)
+#ifdef BANDES
+// [EXPÉRIMENTAL] -DBANDES: the sprites of a picture, decoded once by render() (collect set), then
+// drawn a few rows at a time by render_band(). The source row of any picture row follows directly
+// from the row number (the zoom accumulator is a plain multiple of vzoom), so nothing has to be
+// carried from one band to the next.
+struct SprBand { SprRows r; uint16_t ttab[16]; };
+static SprBand  spr_band[128];
+static int16_t  spr_ext[128][2];     // rows covered: first, last + 1 (kept apart: read for every band)
+static int      spr_nband = 0;
+static uint16_t spr_endslot;         // (the last source word is not used by anything)
+
+void hwsprites::prepare_bands(const uint8_t priority)
+{
+    spr_nband = 0;
+    collect = true;
+    render(priority);
+    collect = false;
+}
+
+void hwsprites::render_band(uint16_t* pixels, const int y0, const int y1)
+{
+    const int32_t stride = config.s16_width * 2;
+    for (int k = 0; k < spr_nband; k++)
+    {
+        if (spr_ext[k][0] >= y1 || spr_ext[k][1] <= y0) continue;
+        const SprBand& b = spr_band[k];
+        atari_sr = b.r;
+        const int32_t top = b.r.y, h = (b.r.ytarget - top) * b.r.ydelta;
+        int32_t i0, i1;                     // steps of the sprite's own row loop that fall in the band
+        if (b.r.ydelta > 0) { i0 = y0 - top;       i1 = y1 - top; }
+        else                { i0 = top - (y1 - 1); i1 = top - y0 + 1; }
+        if (i0 < 0) i0 = 0;
+        if (i1 > h) i1 = h;
+        if (i1 <= i0) continue;
+        const uint32_t acc = (uint32_t)i0 * (uint32_t)b.r.vzoom;
+        atari_sr.yacc = acc & 0x1ff;
+        atari_sr.addr = b.r.addr + b.r.pitch * (int32_t)(acc >> 9);
+        atari_sr.y = top + i0 * b.r.ydelta;
+        atari_sr.ytarget = top + i1 * b.r.ydelta;
+        atari_sr.row = (uint16_t*)((uint8_t*)pixels + atari_sr.y * stride);
+        atari_sprite_rows();
+    }
+}
+#endif
 extern "C" { uint32_t g_spr_lines = 0, g_spr_fast = 0; }   // sprite lines drawn / lines with a fast-path window (statistics)
 void hwsprites::render(const uint8_t priority)
 {
@@ -463,6 +510,22 @@ void hwsprites::render(const uint8_t priority)
             atari_sr.endtab = spr_dec ? (flip ? spr_endb : spr_endf) + 0x10000 * bank : 0;
             atari_sr.lead = spr_leadf ? (flip ? spr_leadb : spr_leadf) + 0x10000 * bank : 0;
             atari_sr.last = spr_leadf ? (flip ? spr_lastb : spr_lastf) + 0x10000 * bank : 0;
+#ifdef BANDES
+            if (collect)
+            {
+                const int32_t a = ydelta > 0 ? top : ytarget + 1, b = ydelta > 0 ? ytarget : top + 1;
+                if (b <= 0 || a >= config.s16_height || spr_nband >= 128) continue;
+                SprBand& d = spr_band[spr_nband];
+                d.r = atari_sr;
+                for (int q = 0; q < 16; q++) d.ttab[q] = ttab[q];
+                d.r.ttab = d.ttab;
+                d.r.endslot = &spr_endslot;
+                spr_ext[spr_nband][0] = (int16_t)a;
+                spr_ext[spr_nband][1] = (int16_t)b;
+                spr_nband++;
+                continue;
+            }
+#endif
             atari_sprite_rows();
             continue;
         }

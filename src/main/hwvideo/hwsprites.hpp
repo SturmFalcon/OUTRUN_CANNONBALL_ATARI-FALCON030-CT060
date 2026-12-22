@@ -17,6 +17,11 @@ public:
     void write(const uint16_t adr, const uint16_t data);
     uint16_t* ram_words() { return ram; }   // direct access for block copies (Atari port)
     void render(const uint8_t);
+#ifdef BANDES
+    void prepare_bands(const uint8_t priority);                        // the picture's sprites, decoded once
+    void render_band(uint16_t* pixels, const int y0, const int y1);    // their rows y0..y1-1
+    bool collect;                                                      // render() fills the list instead of drawing
+#endif
 
 private:
     // Clip values.

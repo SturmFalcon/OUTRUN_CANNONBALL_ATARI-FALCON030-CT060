@@ -33,6 +33,12 @@ public:
     void render_tile_layer(uint16_t*, uint8_t, uint8_t);
     void render_text_layer(uint16_t*, uint8_t);
     void render_all_tiles(uint16_t*);
+#ifdef BANDES
+    void prepare_bands();                                              // both tile layers and the text, for render_band*()
+    int  band_end(int y0, int rows);                                   // last row + 1 of the band starting at y0
+    void render_band_tiles(uint16_t* pixels, int page_index, int y0, int y1);
+    void render_band_text(uint16_t* pixels, int y0, int y1);
+#endif
 
 private:
     int16_t x_clamp;

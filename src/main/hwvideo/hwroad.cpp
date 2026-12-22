@@ -300,12 +300,20 @@ namespace
 #endif
 #include "atari/options.hpp"   // g_row_draw: rows drawn in a picture (vscale option)
 #include "atari/stpump.hpp"
+#ifdef BANDES
+int g_band_y0 = 0, g_band_y1 = S16_HEIGHT;   // rows drawn by the calls below (video.cpp, compose_band)
+#define ROAD_Y0 g_band_y0
+#define ROAD_Y1 g_band_y1
+#else
+#define ROAD_Y0 0
+#define ROAD_Y1 S16_HEIGHT
+#endif
 void HWRoad::render_background_lores(uint16_t* pixels)
 {
     int x, y;
     uint16_t* roadram = ramBuff;
 
-    for (y = 0; y < S16_HEIGHT; y++) 
+    for (y = ROAD_Y0; y < ROAD_Y1; y++) 
     {
         st_pump();
         if (!g_row_draw[y]) continue;
@@ -364,7 +372,7 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
     int x, y;
     uint16_t* roadram = ramBuff;
     
-    for (y = 0; y < S16_HEIGHT; y++) 
+    for (y = ROAD_Y0; y < ROAD_Y1; y++) 
     {
         st_pump();
         if (!g_row_draw[y]) continue;

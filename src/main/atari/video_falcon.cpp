@@ -65,6 +65,24 @@ extern "C" void atari_truecolor_diff(const uint16_t* px, uint16_t* shadow, const
 // from that copy: a car moving across a row no longer means rewriting the whole row. 0xFFFF
 // never is an index, so a copy filled with it makes every pixel be written.
 static uint16_t* shadow[3] = { 0, 0, 0 };
+#ifdef TCMOTS
+// [EXPÉRIMENTAL] -DTCMOTS: only the words whose colour changes are written (truecolor_asm.S).
+// That needs the real old indices: rows of a copy holding 0xFFFF are listed here and take the
+// ordinary path once.
+extern "C" void atari_truecolor_diffw(const uint16_t* px, uint16_t* shadow, const uint32_t* pal2, uint16_t* dst, uint32_t quads);
+extern "C" void atari_truecolor_diffp(const uint16_t* px, uint16_t* shadow, const uint32_t* pal2, uint16_t* dst, uint32_t longs, const uint32_t* old2);
+static uint32_t pal2[S16_PALETTE_ENTRIES * 2];       // rgb565[], each colour in both halves of a long
+static uint32_t* pal2_of[3] = { 0, 0, 0 };           // the palette each screen buffer was last written with
+static bool pal2_stale[3] = { true, true, true };    // it differs from pal2
+static const uint32_t* g_old2 = 0;                   // pal2_of[] of the buffer being written if stale, else 0
+static uint8_t sh_spoiled[3][S16_HEIGHT];
+static uint8_t* g_spoiled = 0;          // those of the buffer being written, at its first row
+static const uint16_t* g_spoiled_sh = 0;
+static void sh_spoil(const uint16_t* sh, int r0, int rows)
+{
+    for (int i = 0; i < 3; i++) if (sh && shadow[i] == sh) std::memset(sh_spoiled[i] + r0, 1, rows);
+}
+#endif
 
 // ST write pump (atari/stpump.hpp): the list of (screen address, pair) of the picture drawn last,
 // written during the next one. g_stpump_on is set by main_loop_vsync().
@@ -111,6 +129,9 @@ static void draw_fps_osd(uint16_t* dst, int stride, uint16_t* sh)
         for (int x = 0; x < W; x++) row[x] = 0x0000;
         if (sh) for (int x = 0; x < W; x++) sh[(Y0 + y) * S16_WIDTH + X0 + x] = 0xffff;
     }
+#ifdef TCMOTS
+    sh_spoil(sh, Y0, H);
+#endif
     for (int c = 0; c < k; c++)
         for (int r = 0; r < 5; r++)
             for (int b = 0; b < 3; b++)
@@ -124,6 +145,9 @@ static void draw_fps_osd(uint16_t* dst, int stride, uint16_t* sh)
 static void shadow_invalidate(int i)
 {
     if (shadow[i]) std::memset(shadow[i], 0xff, S16_WIDTH * S16_HEIGHT * 2);
+#ifdef TCMOTS
+    std::memset(sh_spoiled[i], 1, S16_HEIGHT);
+#endif
 }
 
 #ifdef STAGEPROF
@@ -208,6 +232,25 @@ static void convert_rows_diff(const uint16_t* src, const uint16_t* pal, uint16_t
             g_pump_end = atari_truecolor_stage(src + q * S16_WIDTH, sh + q * S16_WIDTH, pal, dst + q * dst_stride, S16_WIDTH / 2, g_pump_end);
         return;
     }
+#ifdef TCMOTS
+    if (g_spoiled)
+    {
+        int row = (int)(sh - g_spoiled_sh) / S16_WIDTH;
+        for (int q = 0; q < rows; q++, row++)
+        {
+            if (g_spoiled[row])
+            {
+                // unknown content (0xFFFF in the copy): the whole row is written
+                std::memset(sh + q * S16_WIDTH, 0xff, S16_WIDTH * 2);
+                atari_truecolor_diff(src + q * S16_WIDTH, sh + q * S16_WIDTH, pal, dst + q * dst_stride, S16_WIDTH / 2);
+                g_spoiled[row] = 0;
+            }
+            else if (g_old2) atari_truecolor_diffp(src + q * S16_WIDTH, sh + q * S16_WIDTH, pal2, dst + q * dst_stride, S16_WIDTH / 2, g_old2);
+            else             atari_truecolor_diffw(src + q * S16_WIDTH, sh + q * S16_WIDTH, pal2, dst + q * dst_stride, S16_WIDTH / 8);
+        }
+        return;
+    }
+#endif
     for (int q = 0; q < rows; q++)
         atari_truecolor_diff(src + q * S16_WIDTH, sh + q * S16_WIDTH, pal, dst + q * dst_stride, S16_WIDTH / 2);
 }
@@ -490,6 +533,10 @@ void Render::convert_palette(uint32_t adr, uint32_t r1, uint32_t g1, uint32_t b1
     uint16_t n1 = (uint16_t)(((rs >> 3) << 11) | ((gs >> 2) << 5) | (bs >> 3));
     if (rgb565[adr] != n0 || rgb565[adr + S16_PALETTE_ENTRIES] != n1)
         pal_dirty = true;
+#ifdef TCMOTS
+    pal2[adr] = ((uint32_t)n0 << 16) | n0;
+    pal2[adr + S16_PALETTE_ENTRIES] = ((uint32_t)n1 << 16) | n1;
+#endif
     rgb565[adr] = n0;
     rgb565[adr + S16_PALETTE_ENTRIES] = n1;
 }
@@ -553,6 +600,9 @@ void Render::flip_screen_base()
     VsetScreen(-1L, (long)screen_buffer[back_buffer], (short)-1, (short)-1);
 }
 
+#ifdef BANDES
+extern const uint16_t* (*g_band_fn)(int y0, int* y1);   // video.cpp, compose_band()
+#endif
 // Converts the engine's picture (one 16-bit colour index per pixel) to RGB565 into a screen
 // buffer that is neither shown nor waiting to be shown. Rows unchanged since that buffer last
 // received them are skipped. The PAUSE / QUIT captions and the screenshot are handled here,
@@ -581,10 +631,23 @@ void Render::draw_frame(uint16_t* pixels)
     if (pal_dirty)
     {
         for (int r = 0; r < S16_HEIGHT; r++) row_ver[r]++;
+#ifdef TCMOTS
+        for (int i = 0; i < 3; i++) pal2_stale[i] = true;   // compared by colour next time (atari_truecolor_diffp)
+#else
         for (int i = 0; i < 3; i++) shadow_invalidate(i);   // same indices, other colours
+#endif
         pal_dirty = false;
     }
     uint16_t* sh = shadow[draw_buffer];
+#ifdef TCMOTS
+    g_spoiled = sh_spoiled[draw_buffer]; g_spoiled_sh = sh;
+    if (!pal2_of[draw_buffer])
+    {
+        pal2_of[draw_buffer] = (uint32_t*)std::malloc(sizeof(pal2));
+        std::memset(sh_spoiled[draw_buffer], 1, S16_HEIGHT);
+    }
+    g_old2 = pal2_stale[draw_buffer] ? pal2_of[draw_buffer] : 0;
+#endif
     if (g_stpump_on)
     {
         if (!pump_job)
@@ -659,6 +722,21 @@ void Render::draw_frame(uint16_t* pixels)
     const uint32_t tcv = PERF_NOW();
     g_sf_dst = dst; g_sf_stride = fal_stride; g_sf_pal = rgb565;
 #endif
+#ifdef BANDES
+    if (g_band_fn)
+        for (int y = 0; y < S16_HEIGHT; )
+        {
+            int y1;
+            const uint16_t* v = g_band_fn(y, &y1);
+            convert_rows_diff(v + y * S16_WIDTH, rgb565, dst + y * fal_stride, sh ? sh + y * S16_WIDTH : 0, y1 - y, fal_stride);
+#if defined(ROWCHECK) || defined(DUMP_INDEX)
+            std::memcpy(pixels + y * S16_WIDTH, v + y * S16_WIDTH, (y1 - y) * S16_WIDTH * 2);   // test aids look at the whole picture
+#endif
+            y = y1;
+        }
+    else
+#endif
+    {
     int run = -1; // first row of the pending run of rows to convert
     const bool reduced = g_row_reduced != 0;
     for (int r = r0; r <= r0 + lines; r++)
@@ -693,6 +771,10 @@ void Render::draw_frame(uint16_t* pixels)
             run = -1;
         }
     }
+    }
+#ifdef TCMOTS
+    if (pal2_stale[draw_buffer]) { std::memcpy(pal2_of[draw_buffer], pal2, sizeof(pal2)); pal2_stale[draw_buffer] = false; }
+#endif
 #ifdef STAGEPROF
     g_stage[7] += PERF_NOW() - tcv;
 #endif

@@ -171,11 +171,58 @@ void Video::set_shadow_intensity(float f)
     renderer->set_shadow_intensity(f);
 }
 
+#ifdef BANDES
+// [EXPÉRIMENTAL] -DBANDES: the picture is composed and sent to the screen a few rows at a time, in
+// a small buffer that stays in the 68060's data cache (8 KB), instead of a whole 140 KB picture
+// that goes out to memory and comes back several times (sky, tiles, road, sprites, conversion).
+// Render::draw_frame() asks for the bands one after the other through g_band_fn. The whole-picture
+// path stays for what needs it: vscale < 100, the write pump, the menu's moving text.
+#ifndef BANDES_ROWS
+#define BANDES_ROWS 8
+#endif
+extern int g_band_y0, g_band_y1;        // hwroad.cpp
+extern bool g_stpump_on;
+extern int8_t g_text_dx[28];
+extern int g_text_scroll_top;
+const uint16_t* (*g_band_fn)(int y0, int* y1) = 0;
+static uint16_t* band_buf = 0;          // 16-byte aligned, BANDES_ROWS rows
+
+static bool bands_usable()
+{
+    if (g_row_reduced || g_stpump_on || config.video.hires || g_text_scroll_top >= 0) return false;
+    for (int i = 0; i < 28; i++) if (g_text_dx[i]) return false;
+    return true;
+}
+
+// Draws rows y0..*y1-1 (*y1 is chosen here) and returns the buffer as if it were a whole picture.
+static const uint16_t* compose_band(int y0, int* y1_out)
+{
+    const int y1 = video.tile_layer->band_end(y0, BANDES_ROWS);
+    uint16_t* v = band_buf - y0 * config.s16_width;
+    const bool fg_on = !config.engine.fix_bugs || oroad.horizon_base != ORoad::HORIZON_OFF;
+    g_band_y0 = y0;
+    g_band_y1 = y1;
+    (hwroad.*hwroad.render_background)(v);
+    video.tile_layer->render_band_tiles(v, 1, y0, y1);
+    video.tile_layer->render_band_tiles(v, 0, y0, y1);
+    if (fg_on) (hwroad.*hwroad.render_foreground)(v);
+    video.sprite_layer->render_band(v, y0, y1);
+    video.tile_layer->render_band_text(v, y0, y1);
+    g_band_y0 = 0;
+    g_band_y1 = S16_HEIGHT;
+    *y1_out = y1;
+    return v;
+}
+#endif
+
 void Video::prepare_frame()
 {
     // Renderer Specific Frame Setup
     if (!renderer->start_frame())
         return;
+#ifdef BANDES
+    g_band_fn = 0;
+#endif
 
     if (!enabled)
     {
@@ -200,6 +247,16 @@ void Video::prepare_frame()
 #endif
         uint32_t t0 = PERF_NOW();
         tile_layer->update_tile_values();
+#ifdef BANDES
+        if (bands_usable())
+        {
+            if (!band_buf) band_buf = (uint16_t*)(((unsigned long)new uint8_t[320 * 2 * BANDES_ROWS + 16] + 15) & ~15UL);
+            tile_layer->prepare_bands();
+            sprite_layer->prepare_bands(8);
+            g_band_fn = compose_band;       // drawn by render_frame()
+            return;
+        }
+#endif
 
         uint32_t t1 = PERF_NOW();
 #ifndef NO_SKY   // -DNO_SKY (speed test): sky/background layer is not drawn at all
