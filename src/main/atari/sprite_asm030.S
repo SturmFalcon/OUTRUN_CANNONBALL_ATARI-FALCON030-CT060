@@ -93,6 +93,20 @@ _atari_sprite_rows:
 	addq.w	#1,%d5				| colour+1 (pix is stored as pix-1)
 	move.l	_atari_sr+R_SHADOW,%d6
 	move.l	_atari_sr+R_PSTEP,%a6
+#ifdef SPR_RECIP
+	move.l	#0x20000000,%d0
+	add.l	%d3,%d0
+	subq.l	#1,%d0
+	divu.l	%d3,%d0
+	move.l	%d0,spr_rcp
+	move.l	%d3,%d0
+	add.l	%d0,%d0
+	add.l	%d3,%d0				| 3 * hzoom: quotient below 1537
+	cmp.l	#511,%d0
+	bls.s	1f
+	move.l	#511,%d0
+1:	move.l	%d0,spr_lim
+#endif
 
 rows_loop:
 	move.l	_atari_sr+R_Y,%d0
@@ -539,7 +553,42 @@ ffsn:
 	divu.l	%d3,\reg
 #endif
 	.endm
+#ifdef SPR_RECIP
+| [EXPÉRIMENTAL] -DSPR_RECIP: reg = ceil(reg * 0x200 / hzoom) without a division (divu.l takes 38
+| cycles on a 68060, three times per row). d1 = R = ceil(2^29 / hzoom), worked out once per
+| sprite; d7 = the largest reg the short way is exact for (at most 511, and a quotient below 2048):
+|   reg * R / 2^20 = reg * 0x200 / hzoom + e, 0 <= e < 2^-11, and the fraction of the exact quotient
+|   is 0 or at least 1 / hzoom > 2^-11, so floor((reg * R - 2^9) / 2^20) + 1 is the exact ceiling.
+| Anything larger takes the division.
+	.macro	CEIL_HZ	reg
+	cmp.l	%d7,\reg
+	bhi.s	.Lcd\@
+	mulu.l	%d1,\reg
+	sub.l	#512,\reg
+	swap	\reg
+	ext.l	\reg
+	asr.l	#4,\reg
+	addq.l	#1,\reg
+	bra.s	.Lce\@
+.Lcd\@:
+	lsl.l	#8,\reg
+	add.l	\reg,\reg
+	add.l	%d3,\reg
+	subq.l	#1,\reg
+	divu.l	%d3,\reg
+.Lce\@:
+	.endm
+	.data
+	.even
+spr_rcp:	.long	0
+spr_lim:	.long	0
+	.text
+#endif
 span_row:
+#ifdef SPR_RECIP
+	move.l	spr_rcp,%d1
+	move.l	spr_lim,%d7
+#endif
 	move.l	_atari_sr+R_ADDR,%d0		| first source word
 	move.l	_atari_sr+R_ENDTAB,%a1
 	moveq	#0,%d2
@@ -564,11 +613,16 @@ span_row:
 	bmi	span_none
 1:
 #endif
+#ifdef SPR_RECIP
+	lsl.l	#3,%d2
+	CEIL_HZ	%d2				| K = ceil(words * 8 * 0x200 / hzoom)
+#else
 	moveq	#12,%d4				| K = ceil(words * 8 * 0x200 / hzoom)
 	lsl.l	%d4,%d2
 	add.l	%d3,%d2
 	subq.l	#1,%d2
 	DIVU_HZ	%d2
+#endif
 	move.l	%a2,%d4				| p
 	move.l	%a6,%d0
 	bmi.s	2f
@@ -606,11 +660,15 @@ span_row:
 	moveq	#0,%d4
 	move.w	(%a1,%d0.l*2),%d4
 	bmi	span_none			| nothing opaque in this row (-1: bit 15 set)
+#ifdef SPR_RECIP
+	CEIL_HZ	%d4
+#else
 	lsl.l	#8,%d4
 	add.l	%d4,%d4				| lead * 0x200
 	add.l	%d3,%d4
 	subq.l	#1,%d4
 	DIVU_HZ	%d4
+#endif
 	cmp.l	%d4,%d5
 	bge.s	8f
 	move.l	%d4,%d5
@@ -618,11 +676,15 @@ span_row:
 	moveq	#0,%d4
 	move.w	(%a1,%d0.l*2),%d4
 	addq.l	#1,%d4
+#ifdef SPR_RECIP
+	CEIL_HZ	%d4
+#else
 	lsl.l	#8,%d4
 	add.l	%d4,%d4				| (last + 1) * 0x200
 	add.l	%d3,%d4
 	subq.l	#1,%d4
 	DIVU_HZ	%d4
+#endif
 	cmp.l	%d4,%d6
 	ble.s	9f
 	move.l	%d4,%d6
