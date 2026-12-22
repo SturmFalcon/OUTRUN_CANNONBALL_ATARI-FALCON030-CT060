@@ -289,11 +289,30 @@ b8_conv:
 	swap	%d3
 	MERGE2	%d0,%d1,%d2,%d3,2,%d7
 	.irp	r,%d0,%d1,%d2,%d3
+#ifdef C2PMOT
+	move.l	(%a1)+,%d4			| only what differs goes to the screen: a long is two
+	eor.l	\r,%d4				| bitplanes, and two accesses on the 16-bit bus of the ST-RAM
+	beq.s	1f
+	move.l	\r,-4(%a1)
+	tst.w	%d4
+	beq.s	2f
+	swap	%d4
+	tst.w	%d4
+	beq.s	3f
+	move.l	\r,(%a2)
+	bra.s	1f
+2:	swap	\r
+	move.w	\r,(%a2)
+	bra.s	1f
+3:	move.w	\r,2(%a2)
+1:	addq.l	#4,%a2
+#else
 	cmp.l	(%a1)+,\r			| only the longs that differ go to the screen
 	beq.s	1f
 	move.l	\r,-4(%a1)
 	move.l	\r,(%a2)
 1:	addq.l	#4,%a2
+#endif
 	.endr
 b8_next:
 	move.l	(%a6)+,%d0
