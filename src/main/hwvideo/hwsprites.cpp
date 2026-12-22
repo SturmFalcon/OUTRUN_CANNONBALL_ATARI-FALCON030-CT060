@@ -358,6 +358,8 @@ void hwsprites::render(const uint8_t priority)
     sprcache::budget = 1;
 #ifdef OCTETS
     sprcache8::budget = 1;
+    sprcache8::items = 0;
+    sprcache8::room();
 #endif
 #endif
 
@@ -476,7 +478,6 @@ void hwsprites::render(const uint8_t priority)
                 s = find(k);
                 if (!s->state)
                 {
-                    if (count >= LIMIT || used + 0x80000 > size) { flush(); s = find(k); }
                     s->k = k;
                     s->state = 2;
                     s->seen = 255;
@@ -491,15 +492,18 @@ void hwsprites::render(const uint8_t priority)
                 }
                 state = s->state;
             }
-            if (state == 1)
+            if (state == 1) g_hit++; else g_direct++;
+            const int32_t bottom = top + ydelta * (height - 1);
+            const int32_t first = ydelta > 0 ? top : bottom, last = ydelta > 0 ? bottom : top;
+            if (first < S16_HEIGHT && last >= 0)
             {
-                g_hit++;
-                draw(s, g_px8, S16_WIDTH, S16_HEIGHT, xpos, top, ydelta, x1, x2);
-            }
-            else
-            {
-                g_direct++;
-                direct(g_px8, bank, (int32_t)addr, pitch, vzoom, hzoom, flip, xdelta, height, color, shadow, xpos, top, ydelta, x1, x2);
+                Item& i = item[items++];
+                i.s = state == 1 ? s : 0;
+                i.first = (int16_t)first; i.last = (int16_t)last;
+                i.addr = (int32_t)addr; i.pitch = pitch; i.vzoom = vzoom; i.hzoom = hzoom;
+                i.xdelta = xdelta; i.ydelta = ydelta; i.height = height; i.xpos = xpos; i.top = top;
+                i.color = color; i.bank = bank; i.x1 = (int16_t)x1; i.x2 = (int16_t)x2;
+                i.flip = (uint8_t)flip; i.shadow = shadow;
             }
             continue;
         }

@@ -29,6 +29,9 @@ uint8_t e256_need(uint32_t entry);
 uint8_t e256_shade(uint8_t pen);
 void    e256_shade_of(uint16_t rgb, uint16_t shaded);   // the engine's palette: a colour and its shaded one
 void    e256_picture();                         // a picture is about to be drawn in g_px8
+void    e256_rows_ready(int y0, int y1);        // before e256_row8() for these rows
+extern void (*g_picture_rows)(int y0, int y1);  // not 0: draws rows of the picture that is to be shown, from
+                                                // top to bottom, multiples of 8 (video.cpp, -DBANDES8=n)
 void    e256_fond_drawn();                      // g_fond8 has changed
 void    octets_tiles_changed();                 // hwtiles.cpp: the tile patterns were changed
 

@@ -37,7 +37,7 @@ public:
     void background8(uint8_t* buf, const int16_t* col);
     void layer8_start(struct Layer8& l, int page_index);
     void layer8_line(const struct Layer8& l, uint8_t* buf, int y);
-    void text_layer8(uint8_t* buf, int priority_draw);
+    void text_layer8(uint8_t* buf, int priority_draw, int y0, int y1);
 #endif
 #ifdef CIELFIXE
     uint32_t gen;                       // changes with the tiles or the tile map

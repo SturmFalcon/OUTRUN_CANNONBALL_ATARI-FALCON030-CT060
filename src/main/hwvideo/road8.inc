@@ -3,8 +3,6 @@
     Same pixels as render_foreground_lores(), at full resolution.
     Copyright (c) port authors. See license.txt for more details.
 ***************************************************************************/
-#include <cstdlib>
-
 // d[i] = tab[s[i]]
 static inline void road8_one(uint8_t* d, const uint8_t* s, const uint8_t* tab, int n)
 {
@@ -90,6 +88,7 @@ void HWRoad::flats_build()
 // pen[value0 * 8 + value1] = the pen, four times.
 static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b, int p1, const uint32_t* pen, int W)
 {
+    static const uint32_t left[4] = { 0, 0xff000000u, 0xffff0000u, 0xffffff00u };   // what is kept of the first long
     while (a->end <= p0) a++;
     while (b->end <= p1) b++;
     int ea = a->end - p0, eb = b->end - p1;
@@ -109,31 +108,11 @@ static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b,
         }
         while (next == c);
         // The last long may go beyond e: what follows is drawn over it.
-        uint8_t* l = d + (x & ~3);
-        uint8_t* end = d + ((e + 3) & ~3);
-        uint32_t k = x & 3;
-        if (k)                                  // k pixels of the first long are kept
-        {
-            const uint32_t m = 0xffffffffu << (32 - 8 * k);
-            *(long8*)l = (*(long8*)l & m) | (c & ~m);
-            l += 4;
-        }
-        __asm__ volatile (
-            "    move.l  %1,%2       \n"
-            "    sub.l   %0,%2       \n"
-            "    lsr.l   #4,%2       \n"
-            "    beq.s   2f          \n"
-            "1:  move.l  %3,(%0)+    \n"
-            "    move.l  %3,(%0)+    \n"
-            "    move.l  %3,(%0)+    \n"
-            "    move.l  %3,(%0)+    \n"
-            "    subq.l  #1,%2       \n"
-            "    bne.s   1b          \n"
-            "    bra.s   2f          \n"
-            "3:  move.l  %3,(%0)+    \n"
-            "2:  cmp.l   %1,%0       \n"
-            "    bcs.s   3b          \n"
-            : "+a" (l), "+a" (end), "=&d" (k) : "d" (c) : "cc", "memory");
+        long8* l = (long8*)(d + (x & ~3));
+        long8* end = (long8*)(d + ((e + 3) & ~3));
+        if (x & 3) { const uint32_t m = left[x & 3]; *l = (*l & m) | (c & ~m); l++; }
+        while (end - l >= 4) { l[0] = c; l[1] = c; l[2] = c; l[3] = c; l += 4; }
+        while (l < end) *l++ = c;
         if (e == W) return;
         x = e;
         c = next;
@@ -141,7 +120,8 @@ static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b,
 }
 #endif
 
-void HWRoad::foreground8(uint8_t* pixels)
+// Rows y0..y1-1. The rows of a picture come from top to bottom, several calls may share them.
+void HWRoad::foreground8(uint8_t* pixels, int y0, int y1)
 {
     static const uint8_t priority_map[2][8] =
     {
@@ -153,13 +133,14 @@ void HWRoad::foreground8(uint8_t* pixels)
     const int W = S16_WIDTH, control = road_control & 3;
     const uint32_t shift = 0x5f8 + x_offset;
     const uint32_t none = 0xffffffffu;
-    uint32_t last0 = none, last1 = none;                    // colours the tables were made for
-    uint8_t c0[8], c1[8], lut[64], tab0[8];
+    static uint32_t last0 = none, last1 = none;             // colours the tables were made for
+    static uint8_t c0[8], c1[8], lut[64], tab0[8];
 #ifdef ROUTEPLATS
-    uint32_t pen4[64];                                      // the same as lut, four times each
+    static uint32_t pen4[64];                                      // the same as lut, four times each
 #endif
 
-    for (int y = 0; y < S16_HEIGHT; y++)
+    if (y0 == 0) last0 = last1 = none;
+    for (int y = y0; y < y1; y++)
     {
         if (!g_row_draw[y]) continue;
         const uint32_t data0 = roadram[0x000 + y];

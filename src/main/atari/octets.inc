@@ -194,15 +194,23 @@ void e256_forget(int i)
 
 void e256_begin(int i, uint8_t* screen)
 {
-    extern uint32_t g_dirty[232];               // ../video.cpp: columns that may have changed since the last picture
-    extern bool g_dirty_on;
-    for (int k = 0; k < 3; k++)
-        for (int y = 0; y < S16_HEIGHT; y++) buf[k].dirty[y] |= g_dirty_on ? g_dirty[y] : 0xFFFFF;
     cur = &buf[i];
     scr = screen;
     drawing = true;
     known[i] = false;
     if (scan_sheet == i) scan_sheet = -1;
+}
+
+// Rows y0..y1-1 of the picture are ready.
+void e256_rows_ready(int y0, int y1)
+{
+    extern uint32_t g_dirty[232];               // ../video.cpp: columns that may have changed since the last picture
+    extern bool g_dirty_on;
+    for (int y = y0; y < y1; y++)
+    {
+        const uint32_t d = g_dirty_on ? g_dirty[y] : 0xFFFFF;
+        buf[0].dirty[y] |= d; buf[1].dirty[y] |= d; buf[2].dirty[y] |= d;
+    }
 }
 
 void e256_row8(const uint8_t* px, int row, uint32_t cols)

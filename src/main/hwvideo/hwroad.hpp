@@ -19,7 +19,7 @@ public:
     uint16_t read_road_control();
 #ifdef CIELFIXE
 #ifdef OCTETS
-    void foreground8(uint8_t* pixels);
+    void foreground8(uint8_t* pixels, int y0, int y1);
 #ifdef ROUTEPLATS
     void flats_build();                         // when the road graphics have been decoded
 #endif

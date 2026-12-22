@@ -84,6 +84,12 @@ namespace sprcache8
         g_flush++;
     }
 
+    // Before the list of a picture is made: it holds shapes, which must stay.
+    static void room()
+    {
+        if (pool && (count + 128 > LIMIT || used + 0x80000 > size)) flush();
+    }
+
     static void finish(int state)
     {
         Shape* s = job[job_r % JOBS].s;
@@ -274,19 +280,20 @@ namespace sprcache8
     }
 
     // The shape at x, rows from top on (going down or up), inside columns x1..x2-1.
-    static void draw(const Shape* s, uint8_t* pixels, int32_t width, int32_t h, int32_t x, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
+    // Only the rows from..to-1 of the picture.
+    static void draw(const Shape* s, uint8_t* pixels, int32_t width, int32_t from, int32_t to, int32_t x, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
     {
         const Row* r = (const Row*)(pool + s->rows);
         int32_t y = top, n = s->height;
         if (ydelta > 0)
         {
-            if (y < 0) { r -= y; n += y; y = 0; }
-            if (n > h - y) n = h - y;
+            if (y < from) { r += from - y; n -= from - y; y = from; }
+            if (n > to - y) n = to - y;
         }
         else
         {
-            if (y >= h) { const int32_t c = y - (h - 1); r += c; n -= c; y = h - 1; }
-            if (n > y + 1) n = y + 1;
+            if (y >= to) { const int32_t c = y - (to - 1); r += c; n -= c; y = to - 1; }
+            if (n > y - from + 1) n = y - from + 1;
         }
         uint8_t* row = pixels + y * width;
         const int32_t step = ydelta * width;
@@ -337,7 +344,7 @@ namespace sprcache8
 
     // A shape that is not ready, pixel by pixel; same limits as the ordinary drawing.
     static void direct(uint8_t* pixels, int bank, int32_t addr, int32_t pitch, int32_t vzoom, int32_t hzoom, int flip, int32_t xdelta,
-                       int32_t height, uint32_t color, uint8_t shadow, int32_t xpos, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
+                       int32_t height, uint32_t color, uint8_t shadow, int32_t xpos, int32_t top, int32_t ydelta, int32_t x1, int32_t x2, int32_t from, int32_t to)
     {
         const uint8_t*  dec  = spr_dec + 0x10000 * 8 * bank;
         const uint16_t* endt = (flip ? spr_endb : spr_endf) + 0x10000 * bank;
@@ -345,11 +352,16 @@ namespace sprcache8
         const int16_t*  last = (flip ? spr_lastb : spr_lastf) + 0x10000 * bank;
         int16_t t[16];
         pens_of(t, shadow);
-        int32_t yacc = 0;
-        for (int32_t y = top; height > 0; height--, y += ydelta)
+        // Row k of the sprite starts at addr + pitch * (k * vzoom >> 9).
+        const int32_t start = addr;
+        int32_t k = 0, n = height;
+        if (ydelta > 0) { if (top < from) k = from - top; if (n > to - top) n = to - top; }
+        else            { if (top >= to) k = top - (to - 1); if (n > top - from + 1) n = top - from + 1; }
+        for (int32_t y = top + ydelta * k; k < n; k++, y += ydelta)
         {
-            if (y >= 0 && y < S16_HEIGHT && g_row_draw[y])
+            if (g_row_draw[y])
             {
+                addr = start + pitch * ((k * vzoom) >> 9);
                 const int32_t words = endt[addr], f = lead[addr];
                 int32_t l = last[addr];
                 int32_t k0 = 0, k1 = 0;
@@ -412,9 +424,32 @@ namespace sprcache8
                     g_touch[y] |= (0xffffffffu << (xa >> 4)) & ~(0xfffffffeu << (xb >> 4));
                 }
             }
-            yacc += vzoom;
-            addr += pitch * (yacc >> 9);
-            yacc &= 0x1ff;
+        }
+    }
+
+    // The sprites of the picture, in drawing order.
+    struct Item
+    {
+        const Shape* s;                         // 0: drawn by direct()
+        int16_t  first, last;                   // its rows
+        int32_t  addr, pitch, vzoom, hzoom, xdelta, ydelta, height, xpos, top;
+        uint32_t color;
+        int16_t  bank, x1, x2;
+        uint8_t  flip, shadow;
+    };
+    static Item item[128];
+    static int  items = 0;
+
+    void rows(int from, int to)
+    {
+        for (const Item* i = item; i < item + items; i++)
+        {
+            if (i->first >= to || i->last < from) continue;
+            // A pen may have been taken back since the list was made.
+            if (i->s && i->s->ver == pal_ver(i->color))
+                draw(i->s, g_px8, S16_WIDTH, from, to, i->xpos, i->top, i->ydelta, i->x1, i->x2);
+            else
+                direct(g_px8, i->bank, i->addr, i->pitch, i->vzoom, i->hzoom, i->flip, i->xdelta, i->height, i->color, i->shadow, i->xpos, i->top, i->ydelta, i->x1, i->x2, from, to);
         }
     }
 }

@@ -682,6 +682,18 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
     const uint32_t tcv = PERF_NOW();
 #endif
     e256_begin(buffer, dst);
+#ifdef OCTETS
+    // The picture is composed and converted a few rows at a time, while they are in the data cache.
+#ifndef BANDES8
+#define BANDES8 S16_HEIGHT
+#endif
+    if (g_picture_rows && (pause_engine || g_quit_confirm || g_row_reduced))
+    {
+        g_picture_rows(0, S16_HEIGHT);
+        g_picture_rows = 0;
+    }
+    if (!g_picture_rows) e256_rows_ready(0, S16_HEIGHT);
+#endif
     static uint16_t* over = 0;      // the picture with a caption
     if (pause_engine || g_quit_confirm)
     {
@@ -703,6 +715,12 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
     {
 #ifdef OCTETS
         static uint8_t line[S16_WIDTH] __attribute__((aligned(4)));
+        if (g_picture_rows && r % BANDES8 == 0)
+        {
+            const int end = r + BANDES8 < S16_HEIGHT ? r + BANDES8 : S16_HEIGHT;
+            g_picture_rows(r, end);
+            e256_rows_ready(r, end);
+        }
         const uint8_t* px = g_px8 + g_row_src[r] * S16_WIDTH;
         if (pause_engine || g_quit_confirm) { narrow8(line, over + r * S16_WIDTH); px = line; }
         const uint8_t black = 0;

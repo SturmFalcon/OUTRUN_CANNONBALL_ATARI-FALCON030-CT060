@@ -152,12 +152,13 @@ void hwtiles::background8(uint8_t* buf, const int16_t* col)
     }
 }
 
-void hwtiles::text_layer8(uint8_t* buf, int priority_draw)
+// The lines of characters in rows y0..y1-1 (multiples of 8).
+void hwtiles::text_layer8(uint8_t* buf, int priority_draw, int y0, int y1)
 {
     if (g_text_scroll_top >= 0)
         for (int y = 0; y < 232; y++)
             g_scroll_rows[y] = (y >= 8 * g_text_scroll_top && y < 8 * g_text_scroll_bot) ? g_row_draw[y] : 0;
-    for (int my = 0; my < 28; my++)
+    for (int my = y0 >> 3; my < y1 >> 3; my++)
     {
         const int y = 8 * my;
         const u16_alias* p = (const u16_alias*)(text_ram + (uint32_t)my * 128 + 2 * 24);

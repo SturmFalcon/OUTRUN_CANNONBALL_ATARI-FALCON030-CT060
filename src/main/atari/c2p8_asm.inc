@@ -144,8 +144,6 @@ c8_nopen:
 #ifdef OCTETS
 | void atari_c2p8b_row(const uint8_t* px, uint8_t* shadow, uint8_t* dst, uint32_t groups, long copy)
 | The same for a row of pens (octets.hpp): 4 longs per group, nothing to look up, never a pen missing.
-| It goes twice over the row: first which groups have changed, bringing all it needs into the data
-| cache, then the turning, which goes on while the ST-RAM takes the longs. -DC2P1: in one go.
 | (Without `shadow`, every group turned and only compared at the end: slower, half of them are unchanged.)
 	.globl	_atari_c2p8b_row
 #ifdef C2P1
