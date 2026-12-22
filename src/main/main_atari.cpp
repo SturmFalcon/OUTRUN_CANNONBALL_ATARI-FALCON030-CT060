@@ -449,7 +449,22 @@ static void main_loop()
 }
 #else
 uint32_t g_vsync_hz_x100 = 0;              // measured VBL rate (0 = vsync not used)
-static void vsync_idle() { audio.service(); }
+#ifdef SPRCACHE
+namespace sprcache { void idle(); extern uint32_t g_hit, g_built, g_direct, g_flush, g_peak; }   // hwvideo/sprcache.inc
+#endif
+#ifdef ECR256
+void e256_idle();                          // atari/video256.inc
+#endif
+static void vsync_idle()
+{
+    audio.service();
+#ifdef SPRCACHE
+    sprcache::idle();
+#endif
+#ifdef ECR256
+    e256_idle();
+#endif
+}
 
 // Fixed-cadence loop (Falcon).  Steps run at their scheduled times, 30 per second; a picture is
 // drawn after every K-th step, K being the smallest number that lets a picture fit in the time
@@ -769,6 +784,9 @@ static void main_loop_vsync()
     }
     g_vsync_missed = 0;
 #ifdef BENCH_N
+#ifdef ECR256
+    static uint32_t b_top[4][3];
+#endif
     uint32_t b_hz = 0, b_steps = 0, b_lvl[N_MAX + 1] = { 0 }, b_missed = 0, b_rmax = 0, b_late = 0;
     uint32_t b_hist[256] = { 0 };           // picture cost (render + its halves), 1 ms bins
     double b_rsum = 0, b_r = 0, b_h = 0; int b_cnt = 0;
@@ -791,7 +809,11 @@ static void main_loop_vsync()
         }
         // Wait for the group's first VBL (the sound DMA is fed meanwhile).
         uint32_t w0 = fine_now();
+#if defined(SPRCACHE) || defined(ECR256)
+        while ((int32_t)(g_vbl - S) < 0) vsync_idle();
+#else
         while ((int32_t)(g_vbl - S) < 0) audio.service();
+#endif
         idle += fine_now() - w0;
         if ((int32_t)(g_vbl - S) > 6 * N_MAX)
             S = g_vbl;                      // hopelessly behind: forget the backlog (the game slows)
@@ -884,6 +906,16 @@ static void main_loop_vsync()
                 const uint32_t ms = cost * 1000u / 38400u;
                 b_hist[ms < 255 ? ms : 255]++;
                 if (ms > b_rmax) b_rmax = ms;
+#ifdef ECR256
+                {   // the four dearest pictures: which ones, and were colours being sorted out?
+                    extern uint32_t g_e256_gc;
+                    static uint32_t gc = 0;
+                    int i = 4;
+                    while (i > 0 && ms > b_top[i - 1][0]) { if (i < 4) std::memcpy(b_top[i], b_top[i - 1], sizeof(b_top[0])); i--; }
+                    if (i < 4) { b_top[i][0] = ms; b_top[i][1] = b_cnt; b_top[i][2] = g_e256_gc - gc; }
+                    gc = g_e256_gc;
+                }
+#endif
                 b_rsum += cost * 1000.0 / 38400.0; b_cnt++;
                 b_r += r * 1000.0 / 38400.0; b_h += (g1 - g0) * 1000.0 / 38400.0 / n;
                 b_lvl[n]++;
@@ -926,6 +958,22 @@ static void main_loop_vsync()
                 Dcreate("JOURNAUX");
                 FILE* bl = fopen("JOURNAUX\\CBBENCH.LOG", "a");
                 if (bl) { fprintf(bl, "%s\r\n%s\r\n%s\r\n%s\r\n", l1, l2, l3, hw); fclose(bl); }
+#ifdef ECR256
+                {
+                    FILE* tf = fopen("JOURNAUX\\CBBENCH.LOG", "a");
+                    if (tf)
+                    {
+                        fprintf(tf, "DEAREST");
+                        for (int k = 0; k < 4; k++) fprintf(tf, " %lums@%lu(gc %lu)", (unsigned long)b_top[k][0], (unsigned long)b_top[k][1], (unsigned long)b_top[k][2]);
+#ifdef SPRCACHE
+                        fprintf(tf, "\r\nSPRCACHE since start: held=%lu built=%lu direct=%lu flush=%lu peak_KB=%lu", (unsigned long)sprcache::g_hit, (unsigned long)sprcache::g_built,
+                                (unsigned long)sprcache::g_direct, (unsigned long)sprcache::g_flush, (unsigned long)(sprcache::g_peak >> 10));
+#endif
+                        fprintf(tf, "\r\n");
+                        fclose(tf);
+                    }
+                }
+#endif
 #ifdef AUTOPLAY_CRASH
                 {
                     char lc[256];

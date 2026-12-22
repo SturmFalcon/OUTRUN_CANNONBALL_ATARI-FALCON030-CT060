@@ -1,3 +1,8 @@
+#ifdef ECR256
+void e256_idle();
+#else
+static void e256_idle() { }
+#endif
 // Banc QEMU-user : le moteur et le rendu de Cannonball, sans son ni machine Atari.
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +33,10 @@
 #include <mint/osbind.h>
 #include <mint/falcon.h>
 using namespace cannonball;
+#ifdef SPRCACHE
+namespace sprcache { void idle(); extern uint32_t g_hit,g_built,g_direct,g_flush,g_peak; }
+#endif
+
 #ifdef ECR256
 #include "atari/video256.hpp"
 uint32_t g_sim_pal[256]; static uint16_t dec[320*240];
@@ -83,6 +92,10 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
     if(frame%pas) continue; if(frame>n1) break;
     if(getenv("SCR")){ static int o[4]; int v[4]; for(int i=0;i<4;i++) v[i]=video.read_text8(0xe90+(i>1?8:0)+(i&1)*2)*256+video.read_text8(0xe91+(i>1?8:0)+(i&1)*2); printf("S %d %d %d %d %d\n",frame,v[0]-o[0],v[1]-o[1],v[2]-o[2],v[3]-o[3]); for(int i=0;i<4;i++)o[i]=v[i]; }
     int m=frame>n0; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
+#ifdef SPRCACHE
+    { static int nb=getenv("REPOS")?atoi(getenv("REPOS")):400; for(int i=0;i<nb;i++){ sprcache::idle(); e256_idle(); } }
+#endif
+
     if(m){ n++; const uint32_t*q=(const uint32_t*)px; const uint32_t*s=(const uint32_t*)decode(phys); for(int i=0;i<320*120;i++){crc^=s[i];crc=(crc<<5|crc>>27)*0x9E3779B1u;}
       if(getenv("CRCP")){ uint32_t c=0; for(int i=0;i<320*120;i++){c^=s[i];c=(c<<5|c>>27)*0x9E3779B1u;} printf("P %d %08lx gs %d\n",frame,(unsigned long)c,(int)outrun.game_state);}
       if(d){ static FILE*f=fopen(d,"wb"); fwrite(px,2,320*224,f); fwrite(phys,2,320*240,f);} }
@@ -90,6 +103,9 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
   
 #ifdef ECR256
   fprintf(stderr,"e256 collectes %lu manques %lu\n",(unsigned long)g_e256_gc,(unsigned long)g_e256_short);
+#endif
+#ifdef SPRCACHE
+  { using namespace sprcache; fprintf(stderr,"sprites tenus %lu construits %lu directs %lu vidages %lu pic %lu Ko\n",(unsigned long)g_hit,(unsigned long)g_built,(unsigned long)g_direct,(unsigned long)g_flush,(unsigned long)g_peak/1024); }
 #endif
   printf("images %d crc %08lx pos %lx x %d score %lu crash %d\n",n,(unsigned long)crc,(unsigned long)oroad.road_pos,oinitengine.car_x_pos,(unsigned long)ostats.score,ocrash.crash_state); fflush(stdout); _exit(0); }
 void Input::init(int,int*,int*,const int,int*,bool*,int*){}

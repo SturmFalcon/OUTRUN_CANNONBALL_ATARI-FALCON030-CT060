@@ -340,9 +340,19 @@ static void spr_build(const uint32_t* sprites, uint32_t n)
 #endif
 #include "atari/options.hpp"   // g_row_draw: rows drawn in a picture (vscale option)
 extern "C" { uint32_t g_spr_lines = 0, g_spr_fast = 0; }   // sprite lines drawn / lines with a fast-path window (statistics)
+#if defined(SPRCACHE) && defined(ATARI_SPRITE_ROWS)
+#ifdef CIELFIXE
+extern "C" uint32_t g_touch[232];
+#endif
+#include <utility>
+#include "hwvideo/sprcache.inc"
+#endif
 void hwsprites::render(const uint8_t priority)
 {
     const uint32_t numbanks = SPRITES_LENGTH / 0x10000;
+#if defined(SPRCACHE) && defined(ATARI_SPRITE_ROWS)
+    sprcache::budget = 1;
+#endif
 
     for (uint16_t data = 0; data < SPRITE_RAM_SIZE; data += 8) 
     {
@@ -442,6 +452,39 @@ void hwsprites::render(const uint8_t priority)
         if (shadow)
             ttab[10] = 0x8000; // marker: this pixel darkens what is already there
         const uint32_t fspan = 16 * (uint32_t)((0x200 + hzoom - 1) / hzoom);
+#endif
+
+#if defined(SPRCACHE) && defined(ATARI_SPRITE_ROWS)
+        if (sprcache::start())
+        {
+            using namespace sprcache;
+            const Key k = { ((uint32_t)bank << 28) | ((uint32_t)(height & 0x1ff) << 16) | addr,
+                            ((uint32_t)vzoom << 16) | (uint32_t)hzoom,
+                            ((uint32_t)(pitch & 0xffff) << 16) | (uint32_t)color,
+                            (uint32_t)(shadow | flip << 1 | (xdelta > 0) << 2) };
+            Shape* s = find(k);
+            if (!s->state)
+            {
+                if (count >= LIMIT || used + 0x80000 > size) { flush(); s = find(k); }
+                s->k = k;
+                s->state = 2;
+                count++;
+                ask(s, bank, (int32_t)addr, pitch, vzoom, hzoom, flip, xdelta, height, ttab);
+            }
+            else if (s->state == 2)
+            {
+                if (s->seen == 255) ask(s, bank, (int32_t)addr, pitch, vzoom, hzoom, flip, xdelta, height, ttab);
+                else if (s->seen < LATE) s->seen++;
+                else now(s);
+            }
+            if (s->state == 1)
+            {
+                g_hit++;
+                draw(s, video.pixels, config.s16_width, config.s16_height, xpos, top, ydelta, x1, x2);
+                continue;
+            }
+            g_direct++;
+        }
 #endif
 
 #ifdef ATARI_SPRITE_ROWS

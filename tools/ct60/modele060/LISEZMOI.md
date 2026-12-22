@@ -62,8 +62,26 @@ Pas encore essayé : ciel et décor en une passe (au plus 1,3 ms, et seulement q
 fausse sur 100 images, sortie propre. **Pourquoi Hatari dit le contraire :** il tourne ici à 28 MHz
 mesurés, le vrai CT60 à 89 [RCT60] : le calcul y coûte trois fois trop par rapport aux écritures.
 
-À savoir : quand les 254 couleurs sont toutes prises (2 fois sur 3000 pas), `collect()` relit les trois
-images, quelques ms d'un coup. Bleu et rouge : 5 bits placés en haut des 6 du Videl.
+À savoir : bleu et rouge ont 5 bits, placés en haut des 6 du Videl.
 
-Piste suivante, comptée : 89 à 94 % de la surface des sprites est une forme déjà dessinée à la même
-taille ; tout garder tient en 9 à 17 millions de points. Les sprites coûtent 6 à 9 ms [RCT60].
+## Sprites gardés tout agrandis (SPRCACHE), 2026-12-22 16:53 (Paris)
+
+89 à 94 % de la surface des sprites est une forme déjà dessinée à la même taille [SIM]. Chaque forme est
+gardée en Fast RAM en suites de points déjà colorés (`src/main/hwvideo/sprcache.inc`). La première fois,
+elle est dessinée comme avant, puis préparée pendant l'attente de l'écran (`idle()`), quatre rangées à la
+fois. Si le jeu n'attend jamais : une forme au plus par passe de dessin, dès la cinquième vue.
+
+| version | rendu | écran | total [SIM] |
+|---|---|---|---|
+| ECR256 + SPR_RECIP + CIELFIXE | 10,89 | 11,21 | 22,10 |
+| + SPRCACHE, formes préparées dans l'image | 9,99 | 11,19 | 21,18 |
+| + SPRCACHE, formes préparées pendant l'attente | 9,07 | 11,16 | 20,24 |
+
+La préparation n'est pas dans ces totaux : elle prend du temps d'attente. 0 image différente sur 3 x 1500,
+et sur 1500 sans aucune attente (REPOS=0). Réserve occupée : 8 à 17 Mo, jamais vidée.
+[H] même programme sans puis avec : 42,2 puis 36,4 ms par image, sprites 12,8 puis 6,3 ms.
+
+**L'image isolée à 157 ms [H]** : les 254 couleurs étaient toutes prises et `collect()` relisait trois
+images d'un coup. Le tri se fait maintenant à l'avance, pendant l'attente (`e256_idle()`) : pire image 66 ms
+[H]. Il ne reste dans l'image que si le jeu n'attend jamais.
+Rien de cette page n'a été vu sur le vrai CT60 depuis ECR256.
