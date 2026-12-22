@@ -20,6 +20,9 @@ public:
 #ifdef CIELFIXE
 #ifdef OCTETS
     void foreground8(uint8_t* pixels);
+#ifdef ROUTEPLATS
+    void flats_build();                         // when the road graphics have been decoded
+#endif
 #endif
     void background_colours(int16_t* col);      // colour index of the fill of every row, -1 = none
 #endif

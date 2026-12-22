@@ -46,6 +46,99 @@ static inline void road8_two(uint8_t* d, const uint8_t* a, const uint8_t* b, con
     for (n &= 3; n > 0; n--) *d++ = lut[*a++ * 8 + *b++];
 }
 
+#ifdef ROUTEPLATS
+// [-DROUTEPLATS] A row of 320 road pixels holds only 8 or 9 stretches of one colour: every row of
+// the road graphics is kept as the list of its stretches, and a row of the picture is filled
+// stretch by stretch instead of being looked up pixel by pixel.
+struct Flat { int16_t end, value; };            // up to this pixel of the 512, this value
+static Flat*    flats = 0;
+static uint32_t flat_row[513];                  // where the list of a row starts
+
+void HWRoad::flats_build()
+{
+    std::free(flats);
+    flats = 0;
+    for (int turn = 0; turn < 2; turn++)        // count, then write
+    {
+        uint32_t n = 0;
+        for (int r = 0; r < 513; r++)
+        {
+            const uint8_t* s = roads + r * 512;
+            if (turn) flat_row[r] = n;
+            // Both sides of the strip show value 3.
+            for (int x = 0, v = 3; ; x++)
+            {
+                const int now = x < 512 ? s[x] : 3;
+                if (now != v)
+                {
+                    if (turn) { flats[n].end = (int16_t)x; flats[n].value = (int16_t)v; }
+                    n++;
+                    v = now;
+                }
+                if (x == 512) break;
+            }
+            if (turn) { flats[n].end = 0x7fff; flats[n].value = 3; }
+            n++;
+        }
+        if (!turn && !(flats = (Flat*)std::malloc(n * sizeof(Flat)))) return;
+    }
+}
+
+// The stretches of road 0 and road 1 from pixels p0 and p1 of their strips on (negative: left of it).
+// pen[value0 * 8 + value1] = the pen, four times.
+static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b, int p1, const uint32_t* pen, int W)
+{
+    while (a->end <= p0) a++;
+    while (b->end <= p1) b++;
+    int ea = a->end - p0, eb = b->end - p1;
+    int x = 0;
+    uint32_t c = pen[a->value * 8 + b->value];
+    for (;;)
+    {
+        int e;
+        uint32_t next = c;
+        do                                      // how far does this pen go?
+        {
+            e = ea < eb ? ea : eb;
+            if (e >= W) { e = W; break; }
+            if (ea == e) { a++; ea = a->end - p0; }
+            if (eb == e) { b++; eb = b->end - p1; }
+            next = pen[a->value * 8 + b->value];
+        }
+        while (next == c);
+        // The last long may go beyond e: what follows is drawn over it.
+        uint8_t* l = d + (x & ~3);
+        uint8_t* end = d + ((e + 3) & ~3);
+        uint32_t k = x & 3;
+        if (k)                                  // k pixels of the first long are kept
+        {
+            const uint32_t m = 0xffffffffu << (32 - 8 * k);
+            *(long8*)l = (*(long8*)l & m) | (c & ~m);
+            l += 4;
+        }
+        __asm__ volatile (
+            "    move.l  %1,%2       \n"
+            "    sub.l   %0,%2       \n"
+            "    lsr.l   #4,%2       \n"
+            "    beq.s   2f          \n"
+            "1:  move.l  %3,(%0)+    \n"
+            "    move.l  %3,(%0)+    \n"
+            "    move.l  %3,(%0)+    \n"
+            "    move.l  %3,(%0)+    \n"
+            "    subq.l  #1,%2       \n"
+            "    bne.s   1b          \n"
+            "    bra.s   2f          \n"
+            "3:  move.l  %3,(%0)+    \n"
+            "2:  cmp.l   %1,%0       \n"
+            "    bcs.s   3b          \n"
+            : "+a" (l), "+a" (end), "=&d" (k) : "d" (c) : "cc", "memory");
+        if (e == W) return;
+        x = e;
+        c = next;
+    }
+}
+#endif
+
 void HWRoad::foreground8(uint8_t* pixels)
 {
     static const uint8_t priority_map[2][8] =
@@ -60,6 +153,9 @@ void HWRoad::foreground8(uint8_t* pixels)
     const uint32_t none = 0xffffffffu;
     uint32_t last0 = none, last1 = none;                    // colours the tables were made for
     uint8_t c0[8], c1[8], lut[64], tab0[8];
+#ifdef ROUTEPLATS
+    uint32_t pen4[64];                                      // the same as lut, four times each
+#endif
 
     for (int y = 0; y < S16_HEIGHT; y++)
     {
@@ -106,8 +202,26 @@ void HWRoad::foreground8(uint8_t* pixels)
                         lut[p0 * 8 + used[k]] = ((m >> used[k]) & 1) ? c1[used[k]] : c0[p0];
                     tab0[p0] = lut[p0 * 8 + 3];
                 }
+#ifdef ROUTEPLATS
+            for (int i = 0; i < 5; i++)
+                for (int k = 0; k < 5; k++)
+                {
+                    const int v = used[i] * 8 + used[k];
+                    pen4[v] = (control == 0 ? c0[used[i]] : control == 3 ? c1[used[k]] : lut[v]) * 0x01010101u;
+                }
+#endif
             last0 = now0; last1 = now1;
         }
+#ifdef ROUTEPLATS
+        if (flats)
+        {
+            const uint32_t r0 = (data0 & 0x800) || control == 3 ? 512 : (data0 >> 1) & 0xff;
+            const uint32_t r1 = (data1 & 0x800) || control == 0 ? 512 : 0x100 + ((data1 >> 1) & 0xff);
+            road8_flats(pixels + y * W, flats + flat_row[r0], h0 < 0x200 ? h0 : h0 - 0x1000,
+                        flats + flat_row[r1], h1 < 0x200 ? h1 : h1 - 0x1000, pen4, W);
+            continue;
+        }
+#endif
 
         uint8_t* d = pixels + y * W;
         RoadSpan r0, r1;

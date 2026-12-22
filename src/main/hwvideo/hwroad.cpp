@@ -194,6 +194,9 @@ void HWRoad::decode_road(const uint8_t* src_road)
     {
         roads[256 * 2 * 512 + i] = 3;
     }
+#if defined(OCTETS) && defined(ROUTEPLATS)
+    flats_build();
+#endif
 }
 
 // Writes go to RAM, but we read from the RAM Buffer.
