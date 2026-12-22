@@ -11,7 +11,7 @@
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 typedef struct { uint32_t pc; uint32_t rd, wr, ad, inc; uint8_t mem, cls, br, dbra, imm; int cyc; uint8_t len, mv, stm; int fn; char m[12]; uint64_t n, cy; uint32_t cible; } I;   /* cls 0 = pOEP|sOEP, 1 = pOEP seulement, 2 = pOEP mais permet sOEP */
 static uint32_t aC, aE, aD, aF; static int phase, actif, img, D0;
-static double C_MISS = 14, C_PAGE = 4, C_ATC = 25, C_PUSH = 5, C_ST = 56, C_MISP = 7; static int lit_attend = 1;
+static double C_MISS = 14, C_PAGE = 4, C_ATC = 25, C_PUSH = 5, C_ST = 56, C_MISP = 7; static int lit_attend = 1, serie = 0; /* serie = 1 : chaque ecriture ST bloque le calcul */
 static double cy, st_libre; static double file[4]; static int nf;   /* fin de chaque ecriture ST en attente */
 static uint64_t nI, nMissR, nMissW, nPush, nAtc, nIM, nST, nPair, nMis; static double tST, tMiss, tStall, tAtc;
 static I *prec; static int prec_paire; static uint32_t derpage = 0;
@@ -33,7 +33,7 @@ static void purge(void) { while (nf && file[0] <= cy) { memmove(file, file + 1, 
 static void vide(void) { if (nf) { if (file[nf - 1] > cy) { tST += file[nf - 1] - cy; cy = file[nf - 1]; } nf = 0; } }
 static void cmem(unsigned c, qemu_plugin_meminfo_t mi, uint64_t va, void *u) { I *x = u; uint32_t a = (uint32_t)va; int sz = 1 << qemu_plugin_mem_size_shift(mi), w = qemu_plugin_mem_is_store(mi), p, r; double c0 = cy;
 	if (!phase || !actif) return;
-	if (estST(a) && w) { purge(); if (nf == 4) { tST += file[0] - cy; cy = file[0]; purge(); } { double d = nf ? file[nf - 1] : cy; if (d < cy) d = cy; file[nf++] = d + C_ST * (sz == 4 ? 1 : 0.55); } nST++; F[x->fn].c += cy - c0; x->cy += cy - c0; return; }
+	if (estST(a) && w) { purge(); if (nf == 4) { tST += file[0] - cy; cy = file[0]; purge(); } { double d = nf ? file[nf - 1] : cy; if (d < cy) d = cy; file[nf++] = d + C_ST * (sz == 4 ? 1 : 0.55); if (serie) vide(); } nST++; F[x->fn].c += cy - c0; x->cy += cy - c0; return; }
 	if (!strncmp(x->m, "move16", 6) && w) { int s_ = a >> 4 & 127, i_; if (!(a & 15)) { if (!atc(a)) { nAtc++; tAtc += C_ATC; cy += C_ATC; } cy += 16; for (i_ = 0; i_ < 4; i_++) if (DC.v[s_][i_] && DC.t[s_][i_] == a >> 4) DC.v[s_][i_] = 0; F[x->fn].c += cy - c0; x->cy += cy - c0; } return; }
 	if (!atc(a)) { nAtc++; tAtc += C_ATC; cy += C_ATC; }
 	{ uint32_t l; for (l = a >> 4; l <= (a + sz - 1) >> 4; l++) if (!cherche(&DC, l << 4, w, &p)) { double m; if (lit_attend) vide(); else if (nf) { purge(); if (nf) { double z = file[0]; if (z > cy) { tST += z - cy; cy = z; purge(); } } }
@@ -115,7 +115,7 @@ static uint32_t aM;
 static void cmark(unsigned c, void *u) { if (phase == 2) { vide(); comp[1] += cy - dernier; phase = 0; actif = 0; img++; finimg(); prec = 0; br_i = 0; } }
 static void ctb2(qemu_plugin_id_t id, struct qemu_plugin_tb *tb) { if ((uint32_t)qemu_plugin_tb_vaddr(tb) == aM) qemu_plugin_register_vcpu_tb_exec_cb(tb, cmark, QEMU_PLUGIN_CB_NO_REGS, 0); ctb(id, tb); }
 QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info, int argc, char **argv) { int i; char l[300]; const char *sym = 0, *o = "cc.txt", *oi = "cci.txt";
-	for (i = 0; i < argc; i++) { char *e = strchr(argv[i], '='); if (!e) continue; *e++ = 0; if (!strcmp(argv[i], "sym")) sym = e; else if (!strcmp(argv[i], "o")) o = e; else if (!strcmp(argv[i], "oi")) oi = e; else if (!strcmp(argv[i], "miss")) C_MISS = atof(e); else if (!strcmp(argv[i], "page")) C_PAGE = atof(e); else if (!strcmp(argv[i], "st")) C_ST = atof(e); else if (!strcmp(argv[i], "att")) lit_attend = atoi(e); else if (!strcmp(argv[i], "atc")) C_ATC = atof(e); else if (!strcmp(argv[i], "push")) C_PUSH = atof(e); }
+	for (i = 0; i < argc; i++) { char *e = strchr(argv[i], '='); if (!e) continue; *e++ = 0; if (!strcmp(argv[i], "sym")) sym = e; else if (!strcmp(argv[i], "o")) o = e; else if (!strcmp(argv[i], "oi")) oi = e; else if (!strcmp(argv[i], "miss")) C_MISS = atof(e); else if (!strcmp(argv[i], "page")) C_PAGE = atof(e); else if (!strcmp(argv[i], "st")) C_ST = atof(e); else if (!strcmp(argv[i], "att")) lit_attend = atoi(e); else if (!strcmp(argv[i], "serie")) serie = atoi(e); else if (!strcmp(argv[i], "atc")) C_ATC = atof(e); else if (!strcmp(argv[i], "push")) C_PUSH = atof(e); }
 	{ FILE *s = fopen(sym, "r"); while (s && fgets(l, sizeof l, s)) { unsigned a; char t, n[200]; if (sscanf(l, "%x %c %199s", &a, &t, n) == 3 && n[0] != '.' && nF < 4095 && (t == 't' || t == 'T')) { F[nF].a = a; strncpy(F[nF].n, n, 39); nF++; if (!strcmp(n, "m_compose")) aC = a; if (!strcmp(n, "m_c2p")) aE = a; if (!strcmp(n, "m_fin")) aM = a; if (!strcmp(n, "m_deb")) aD = a; } } }
 	memset(at, 255, sizeof at); H = g_hash_table_new(g_direct_hash, g_direct_equal); out = fopen(o, "w"); fi = fopen(oi, "w"); (void)cfin; (void)cret; actif = 0;
 	{ FILE *z = fopen("regions.txt", "r"); while (z && nR < 16 && fscanf(z, "%x %x %15s", &R[nR].a, &R[nR].b, R[nR].n) == 3) nR++; }

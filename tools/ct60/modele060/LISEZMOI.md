@@ -112,3 +112,28 @@ apprend le numéro souhaité de chaque entrée de palette sur des images des 15 
 Rejeté [SIM] : ne plus garder les couleurs affichées et tout convertir (16,84 : la moitié des groupes n'a pas
 changé) ; grouper les couleurs par palette dans des blocs de 16 (aucun gain) ; chercher plus souvent les
 couleurs libres (aucun gain). Il reste surtout l'attente de la ST-RAM, environ 3 ms par image.
+
+## Route par aplats, conversion en deux temps, 2026-12-22 20:05 (Paris)
+
+Branche `essai/pistes-2212`. [SIM] normal : le calcul continue pendant qu'une écriture part vers la ST-RAM.
+[SIM] bloquant (`PLG=,serie=1 DS=s bash moy.sh TAG`) : chaque écriture arrête le calcul. Le vrai CT60 n'a pas
+encore tranché entre les deux ; `tools/ct60/stovl2.cpp` le fera (le premier STOVL ne le pouvait pas : son
+calcul passait lui-même par le bus). ms par image :
+
+| version | [SIM] normal | [SIM] bloquant | [H] |
+|---|---|---|---|
+| OCTETS avant | 15,20 | 15,72 | 31,1 |
+| + décor par lignes de tuiles + ROUTEPLATS | 13,89 | 14,41 | 29,6 |
+| + C2P2 (repérer les groupes changés, puis convertir) | - | - | 30,6 |
+| + C2PMOT (n'écrire que le plan changé) | 12,68 | 14,30 | 31,8 |
+
+- ROUTEPLATS : une ligne de route de 320 points ne contient que 8 ou 9 aplats ; les 512 lignes du dessin de
+  route sont gardées en listes d'aplats. Route 2,75 à 1,7 ms.
+- C2P2 et C2PMOT restent des options, à garder ou non selon STOVL2 et une mesure du jeu sur le vrai CT60.
+- Exactitude [SIM] : 0 image différente (3 conduites, sans attente, 15 étapes, pause, texte déplacé).
+- La logique du jeu coûte 2,7 ms pour deux pas (`LOGIQUE=1 DS=l bash moy.sh TAG`).
+
+Rejeté [SIM] : bandes de 8 ou 16 lignes composées puis converties (13,13 et 13,17 contre 12,77 ; branche
+`essai/bandes8-rejete-2212`) ; raccourci pour 16 points de même couleur (12,77, aucun gain) ; lignes de route
+gardées toutes faites (55 % déjà vues, gain estimé sous 0,3 ms) ; numéros de couleurs réappris avec le coût des
+demi-écritures (12,68 à 12,76 contre 12,68).

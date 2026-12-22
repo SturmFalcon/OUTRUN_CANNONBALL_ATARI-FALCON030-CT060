@@ -92,15 +92,16 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
   FILE*fe=getenv("DUMPE")?fopen(getenv("DUMPE"),"wb"):0; int vue=0;
   uint32_t crc=0; int n=0;
   for(;;){ frame++; tick_frame=config.fps==60?(frame&1):true; 
+    static bool lg=getenv("LOGIQUE")!=0; if(lg&&frame>n0+1&&frame%pas==1%pas){m_deb();m_compose();}
     if(tick_frame){oinputs.tick();oinputs.do_gear();}
     if(state==STATE_INIT_GAME){ outrun.init(); state=STATE_GAME; }
     else { outrun.tick(tick_frame); } if(tick_frame) input.frame_done();
-    if(frame%pas) continue; if(frame>n1) break;
+    if(frame%pas) continue; if(lg&&frame>n0+1){m_c2p();m_fin();} if(frame>n1) break;
     if(getenv("SCR")){ static int o[4]; int v[4]; for(int i=0;i<4;i++) v[i]=video.read_text8(0xe90+(i>1?8:0)+(i&1)*2)*256+video.read_text8(0xe91+(i>1?8:0)+(i&1)*2); printf("S %d %d %d %d %d\n",frame,v[0]-o[0],v[1]-o[1],v[2]-o[2],v[3]-o[3]); for(int i=0;i<4;i++)o[i]=v[i]; }
     if(getenv("SAUTE")&&(frame/pas)%50>3) continue;
     if(getenv("PAUSE")){ pause_engine=(frame/20)%7==3; g_quit_confirm=(frame/20)%7==5; }
     if(getenv("MENU")){ extern int8_t g_text_dx[28]; extern int g_text_scroll_top,g_text_scroll_bot,g_text_scroll_y; const int k=(frame/pas)%64; const bool on=(frame/200)&1; for(int i=0;i<28;i++) g_text_dx[i]=on&&(i&1)?k-32:0; g_text_scroll_top=on&&k>20?5:-1; g_text_scroll_bot=on&&k>20?22:-1; g_text_scroll_y=on&&k>20?(k&7):0; }
-    int m=frame>n0; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
+    int m=frame>n0&&!lg; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
     if(fe){ if(oroad.stage_lookup_off!=vue||frame%600==0){fprintf(stderr,"pas %d etape %d etat %d pos %lx\n",frame,(int)oroad.stage_lookup_off,(int)outrun.game_state,(unsigned long)oroad.road_pos>>16); vue=oroad.stage_lookup_off;}
       const int w=(frame/pas)%50; if(frame>300&&(w==0||w==3)){ const uint16_t*s=decode(phys); fwrite(px,2,320*224,fe); fwrite(s+8*320,2,320*224,fe);} }
 #ifdef SPRCACHE
