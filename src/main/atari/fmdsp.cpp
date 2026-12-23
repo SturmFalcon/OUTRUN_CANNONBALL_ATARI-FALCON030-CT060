@@ -323,7 +323,24 @@ void FmDsp::play(uint32_t frames, const int32_t* pcm)
     steps_sent++;
     put(0x040000 | (pcm ? 0x8000 : 0) | frames);
     if (!send_queue() || !pcm) return;
-    for (uint32_t i = 0; i < frames; i++)
+    uint32_t i = 0;
+#ifdef SNDPAIR
+    // [-DSNDPAIR] ISR bit 2 (TRDY): both the host's and the DSP's data registers are empty, so two
+    // words can follow without asking again. Half the reads of the slow bus; otherwise one word.
+    #define PCM_WORD(s) ((((uint32_t)((s) - (int16_t)(s)) >> 8) & 0xfff000) | (((uint32_t)(int32_t)(int16_t)(s) >> 4) & 0xfff))
+    while (i + 1 < frames)
+    {
+        const int32_t s0 = pcm[i], s1 = pcm[i + 1];
+        const uint32_t w0 = PCM_WORD(s0), w1 = PCM_WORD(s1);
+        const uint8_t isr = HOST_ISR;
+        if (isr & 4) { HOST_TX = w0; HOST_TX = w1; i += 2; continue; }
+        if (!(isr & 2) && !wait_isr(2)) { fail(); return; }
+        HOST_TX = w0;
+        i++;
+    }
+    #undef PCM_WORD
+#endif
+    for (; i < frames; i++)
     {
         // The two sums are packed as left * 65536 + right (right signed): the 12 top bits of
         // each are enough, one 24-bit word per frame.
