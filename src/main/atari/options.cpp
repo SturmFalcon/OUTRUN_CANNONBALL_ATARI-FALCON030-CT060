@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include "atari/options.hpp"
+#ifdef SNDDSP
+#include "frontend/config.hpp"
+#endif
 
 AtariOptions atari_opt = { 1, 0, 1, 100, 0, 0, 0, 2, 1, 0, 1, 2, 0, 0, 1,
                            JOYSRC_UP | JOYSRC_B, JOYSRC_DOWN | JOYSRC_C, JOYSRC_FIRE, 2, 1, "", 0, 0 };
@@ -174,6 +177,10 @@ void atari_load_options(const char* filename)
 #ifdef PCMFIN
         else if (!strcmp(key, "pcm_raw"))      set_int(&atari_opt.pcm_raw,      val, 0, 1);
         else if (!strcmp(key, "engine_soft"))  set_int(&atari_opt.engine_soft,  val, 0, 1);
+#ifdef SNDDSP
+        // 16380 = 546 samples per 1/30 s: the DAC runs at 25.175 MHz / 256 / 6 = 16390 Hz
+        else if (!strcmp(key, "sound_rate"))   config.sound.rate = atoi(val) >= 14000 ? 16380 : 12300;
+#endif
 #endif
         else if (!strcmp(key, "vrate"))
         {

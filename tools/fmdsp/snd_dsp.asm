@@ -37,18 +37,13 @@ TX	equ	$ffef
 IPR	equ	$ffff
 RMASK	equ	$fff		; sound ring: 4096 words
 QMASK	equ	$7ff		; queue: 2048 words
-LOW	equ	2000		; words of sound ahead (81 ms at 12292 Hz)
+LOW	equ	2300		; words of sound ahead (94 ms at 12292 Hz, 70 at 16390)
 HSR	equ	$ffe9		; host status: bit 0 receive full, bit 1 transmit empty
 HRX	equ	$ffeb		; host receive / transmit data
 HTX	equ	$ffeb
 
 ; --- internal X memory -------------------------------------------------------
 S_TAB	equ	$00		; S[sh] = (eg_cnt >> sh) & 7, for sh up to the trailing zeros
-V_M2	equ	$10		; operator connection variables of the channel being computed
-V_C1	equ	$11
-V_C2	equ	$12
-V_MEM	equ	$13
-V_OUT	equ	$14
 EGT	equ	$20		; eg_timer
 EGCNT	equ	$21		; eg_cnt
 EGADD	equ	$22		; eg_timer_add
@@ -72,11 +67,11 @@ B_NONE	equ	$38		; pan buckets: channel outputs summed by pan (B_NONE + pan)
 B_L	equ	$39
 B_R	equ	$3a
 B_LR	equ	$3b
-ACTL	equ	$0c		; first channel that can sound in this step: M1 address, C_REST address
 SCST	equ	$50		; set_cur's state, limit, base
 SCLIM	equ	$51
 SCBASE	equ	$52
 LSAVE	equ	$54		; eg_lim: 4 words
+HEAD	equ	$0c		; first channel that can sound: Y:HEAD = its H, X:HEAD+1 = its code
 K7FFF	equ	$15		; 32767
 KM8000	equ	$16		; -32768
 KSH7	equ	$17		; x * KSH7 = x << 7 in a0
@@ -89,8 +84,7 @@ SINT	equ	$1000		; X: sin_tab, 1024 words
 EGINC	equ	$1400		; X: eg_inc, 152 words
 EGINC8	equ	$1c00		; X: eg_inc * 8
 OPS	equ	$1500		; X: 32 operators x 32 words
-CHS	equ	$1900		; X: 8 channels x 16 words
-ROUTE	equ	$1980		; X: 8 algorithms x 4 words (restore, M1, M2, C1 destinations)
+CODES	equ	$1980		; X: 8 algorithms: address of their code
 FBKT	equ	$19a0		; X: feedback scale for fb_shift 0..15
 LISTS	equ	$1a00		; X: 12 rate lists x 33 words
 TL	equ	$1000		; Y: tl_tab, 6656 words, then zeros up to TL+TLEXT
@@ -98,13 +92,22 @@ TLEXT	equ	11008		; ENV8 (at most 6656) + the largest sin_tab value (4277) fits
 RING	equ	$2000		; X: sound to play, L, R (RMASK)
 QUEUE	equ	$3000		; X: words from the 68k (QMASK)
 
-; operator fields (FH .. TLB: read in this order by the channel code; TLB .. CBASE8:
-; by the EG list loop, from CBASE8 down)
-O_FH	equ	0
-O_FL	equ	1
-O_PH	equ	2
-O_PL	equ	3
-O_TLB	equ	4		; TL + ENV8, ENV8 = (tl + volume) * 8 at most TLLEN
+; What the sample loop reads and writes, in the DSP's internal X and Y RAM (L: = X and Y
+; together, one move): 16 words per channel, in the order the channel code reads them.
+HOT	equ	$80
+H_FB	equ	0		; X: M1's output two samples ago, Y: the last one
+H_FBK	equ	1		; X: feedback scale
+H_MEM	equ	1		; Y: MEM, the delayed sample
+H_OPS	equ	2		; M1, M2, C1, C2, 3 words each: L: freq (16.16, X = high),
+				; L: phase, X: TLB = TL + ENV8 (at most TLLEN)
+H_BUCK	equ	14		; X: pan bucket
+H_NEXT	equ	14		; Y: next channel that can sound: its H
+H_NCODE	equ	15		; X: that channel's code
+H_CODE	equ	15		; Y: this channel's code
+HSIZE	equ	16
+
+; operator fields (HOTP .. CBASE8: by the EG list loop, from CBASE8 down)
+O_HOTP	equ	4		; address of its TLB in HOT; phase just before, then freq
 O_VOL8	equ	5		; volume * 8
 O_LIM8	equ	6		; current state's limit * 8: D1L (decay), 1023 (sustain, release), -1 (attack)
 O_TL8B	equ	7		; tl * 8 + TL
@@ -116,21 +119,6 @@ O_CSHA	equ	12		; current state's rate: S_TAB+sh, or NEVER
 O_SHAR	equ	13		; AR shift as is (key on)
 O_RATES	equ	14		; 4 x (SHA, sel) for AR, D1R, D2R, RR
 OPSIZE	equ	32
-
-; channel fields (C_REST .. C_BUCK in the order the channel code reads them)
-C_ON	equ	0		; (unused)
-C_REST	equ	1		; address of the variable MEM is restored into
-C_FBP	equ	2
-C_FBC	equ	3
-C_MEMV	equ	4
-C_M1D	equ	5		; address M1's output goes to (V_C1 for algorithm 5, see C_ALG5)
-C_ALG5	equ	6
-C_FBK	equ	7
-C_M2D	equ	8
-C_C1D	equ	9
-C_BUCK	equ	10		; pan bucket
-C_NEXT	equ	11		; next channel that can sound: its M1, its C_REST
-CHSIZE	equ	16
 
 NEVER	equ	$7fffff
 EG_OFF	equ	0
@@ -181,107 +169,10 @@ rn_noeg	move	a1,x:<EGT
 	move	a,x:<B_L
 	move	a,x:<B_R
 	move	a,x:<B_LR
-	move	#OPSIZE-4,n0
-	move	x:<ACTL,r0		; first channel's M1
-	move	x:<ACTL+1,r2		; its C_REST
-	do	x:<NACT,rn_chans
-; ---------------------------------------------------------------------------
-; One channel (ym2151.cpp chan_calc): r0 = its M1, r2 -> its C_REST,
-; n0 = OPSIZE-4, r4 = SINT. Each operator: phase += freq,
-; index = (P16 + pm * scale) & $3ff, output = tl_tab[ENV8 + sin_tab[index]]
-; (TL + ENV8 is kept as a Y address; past TLLEN, tl_tab is zeros). Its output is
-; added to its pan bucket (B_NONE + pan).
-	clr	a	#V_M2,r3
-	rep	#5
-	move	a,x:(r3)+		; V_M2 .. V_OUT = 0
-	move	x:(r2)+,r3		; C_REST           r2 -> C_FBP
-	move	r2,r1
-	move	x:(r2)+,b		; FB prev          r2 -> C_FBC
-	move	x:(r2)+,a		; FB curr          r2 -> C_MEMV
-	add	a,b	a,x:(r1)+	; fb = prev + curr; prev = curr   r1 -> C_FBC
-	move	x:(r2)+,x0		; MEMV             r2 -> C_M1D
-	move	x0,x:(r3)		; MEM restore
-	move	x:(r2)+,r3		; M1 destination   r2 -> C_ALG5
-	move	b,y0			; pm = fb
-	move	x:(r2)+,b		; algorithm 5?     r2 -> C_FBK
-	move	a,x:(r3)		; M1's previous output to its destination
-	tst	b	x:(r2)+,y1	; feedback scale   r2 -> C_M2D
-	jeq	cc_n5
-	move	a,x:<V_MEM
-	move	a,x:<V_C2
-cc_n5
-	; M1 (feedback)
-	move	x:(r0)+,x1		; FH
-	move	x:(r0)+,x0		; FL
-	move	x:(r0)+,a		; P16
-	move	x:(r0)-,a0		; PL
-	add	x,a	a1,x1		; phase += freq; x1 = P16 before
-	mpy	y1,y0,b	a1,x:(r0)+	; b1 = pm * scale
-	add	x1,b	a0,x:(r0)+	; + P16
-	move	x:<K3FF,x0
-	and	x0,b	x:(r0)+n0,r5	; b1 = sin_tab index; r5 = TL + ENV8; r0 -> next operator
-	move	b1,n4
-	move	x:(r0)+,x1		; (M2's FH)
-	move	x:(r4+n4),n5		; sin_tab[index]
-	move	x:(r0)+,x0		; (M2's FL)
-	move	y:(r5+n5),b		; tl_tab[ENV8 + sin]: M1's output
-	move	b,x:(r1)+		; FB curr          r1 -> C_MEMV
-	; M2 (input m2)
-	move	x:<V_M2,y0
-	move	x:<KHALF,y1		; pm / 2 from here on
-	move	x:(r2)+,r3		; M2 destination   r2 -> C_C1D
-	move	x:(r0)+,a		; P16
-	move	x:(r0)-,a0		; PL
-	add	x,a	a1,x1		; phase += freq; x1 = P16 before
-	mpy	y1,y0,b	a1,x:(r0)+	; b1 = pm * scale
-	add	x1,b	a0,x:(r0)+	; + P16
-	move	x:<K3FF,x0
-	and	x0,b	x:(r0)+n0,r5	; b1 = sin_tab index; r5 = TL + ENV8; r0 -> next operator
-	move	b1,n4
-	move	x:(r0)+,x1		; (C1's FH)
-	move	x:(r4+n4),n5
-	move	x:(r0)+,x0		; (C1's FL)
-	move	x:(r3),a
-	move	y:(r5+n5),b		; M2's output
-	add	b,a	x:<V_C1,y0	; to its destination; C1's input
-	move	a,x:(r3)
-	; C1 (input c1)
-	move	x:(r2)+,r3		; C1 destination   r2 -> C_BUCK
-	move	x:(r0)+,a		; P16
-	move	x:(r0)-,a0		; PL
-	add	x,a	a1,x1		; phase += freq; x1 = P16 before
-	mpy	y1,y0,b	a1,x:(r0)+	; b1 = pm * scale
-	add	x1,b	a0,x:(r0)+	; + P16
-	move	x:<K3FF,x0
-	and	x0,b	x:(r0)+n0,r5	; b1 = sin_tab index; r5 = TL + ENV8; r0 -> next operator
-	move	b1,n4
-	move	x:(r0)+,x1		; (C2's FH)
-	move	x:(r4+n4),n5
-	move	x:(r0)+,x0		; (C2's FL)
-	move	x:(r3),a
-	move	y:(r5+n5),b		; C1's output
-	add	b,a	x:<V_C2,y0	; to its destination; C2's input
-	move	a,x:(r3)
-	; C2 (input c2)
-	move	x:(r2)+,r3		; pan bucket
-	move	x:(r0)+,a		; P16
-	move	x:(r0)-,a0		; PL
-	add	x,a	a1,x1		; phase += freq; x1 = P16 before
-	mpy	y1,y0,b	a1,x:(r0)+	; b1 = pm * scale
-	add	x1,b	a0,x:(r0)+	; + P16
-	move	x:<K3FF,x0
-	and	x0,b	x:(r0)+n0,r5	; b1 = sin_tab index; r5 = TL + ENV8; r0 -> next operator
-	move	b1,n4
-	move	x:<V_OUT,a
-	move	x:(r4+n4),n5
-	nop
-	move	y:(r5+n5),b		; C2's output
-	add	b,a	x:<V_MEM,x0	; a = channel output
-	move	x:(r3),b
-	add	a,b	x0,x:(r1)	; bucket += output; MEM kept for the next sample
-	move	x:(r2)+,r0		; next channel's M1
-	move	b,x:(r3)
-	move	x:(r2),r2		; its C_REST
+	move	y:<HEAD,r0		; the channels that can sound, each one's code jumps to the next
+	move	x:<HEAD+1,r2
+	move	x:<K3FF,y1		; index mask
+	jmp	(r2)
 rn_chans
 	; L = both + left only, R = both + right only; clipped
 	move	x:<B_LR,b
@@ -412,9 +303,9 @@ es_tz
 	jsge	eg_lim
 	move	a1,x:(r0)-		; VOL8
 	add	y1,a
-	cmp	x1,a
+	cmp	x1,a	x:(r0),r1	; HOTP
 	tgt	x1,a
-	move	a1,x:(r0)		; TLB
+	move	a1,x:(r1)		; TLB
 es_ops
 es_empty
 	; next list: 33 words after this one's first slot - 1
@@ -425,6 +316,432 @@ es_empty
 es_lists
 	rts
 
+; ---------------------------------------------------------------------------
+; One channel, one sample (ym2151.cpp chan_calc), a routine per algorithm: r0 = its H,
+; y1 = $3ff, r4 = SINT.
+alg4
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	(r1)-
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1),b		; its input: M1 (last sample)
+	move	y:(r5+n5),y0
+	; C1
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y0,b			; its input: M2
+	move	y:(r5+n5),y0
+	; C2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	add	y0,b	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg0
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y:(r1)-,b		; its input: MEM
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1)+,b		; its input: M1 (last sample)
+	move	y:(r5+n5),y0
+	; C1
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y0,b			; its input: M2
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; MEM = C1
+	; C2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	move	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg3
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	(r1)-
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1)+,b		; its input: M1 (last sample)
+	move	y:(r5+n5),y0
+	; C1
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y:(r1),b		; its input: MEM
+	move	y:(r5+n5),a
+	add	y0,b	a,y:(r1)	; + M2; MEM = C1
+	; C2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	move	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg5
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y:(r1)-,b		; its input: MEM
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1)+,b		; its input: M1 (last sample)
+	move	y:(r5+n5),y0
+	move	b,y:(r1)		; MEM = M1 (last sample)
+	; C1
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y:(r1),b		; its input: the same
+	move	y:(r5+n5),a
+	add	y0,a
+	move	a,y0
+	; C2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	add	y0,b	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg2
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y:(r1)-,b		; its input: MEM
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	nop
+	move	y:(r5+n5),y0
+	; C1
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1)+,b		; its input: M1 (last sample)
+	move	y:(r5+n5),a
+	add	y0,b	a,y:(r1)	; its input: + M2; MEM = C1
+	; C2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	move	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg1
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y:(r1)-,b		; its input: MEM
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	nop
+	move	y:(r5+n5),y0
+	; C1
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	y0,b			; its input: M2
+	move	y:(r5+n5),y0
+	move	x:(r1)+,a		; MEM = M1 (last sample) + C1
+	add	y0,a
+	move	a,y:(r1)
+	; C2
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	move	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg7
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	(r1)-
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1),b		; its input: M1 (last sample)
+	move	y:(r5+n5),y0
+	add	y0,b			; (heard as it is)
+	move	b,y0
+	; C1
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	nop
+	move	y:(r5+n5),a
+	add	y0,a
+	move	a,y0
+	; C2
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	add	y0,b	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
+alg6
+	; M1 (feedback)
+	move	l:(r0),ba		; the two last outputs
+	add	a,b	a,x:(r0)+
+	move	r0,r1			; -> MEM
+	move	x:(r0)+,x0	b,y0	; feedback scale
+	mpy	x0,y0,b	l:(r0)+,x	; b1 = pm; x = freq
+	move	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	(r1)-
+	move	y:(r5+n5),y0
+	move	y0,y:(r1)		; M1's output kept
+	; M2
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	move	x:(r1),b		; its input: M1 (last sample)
+	move	y:(r5+n5),y0
+	; C1
+	asr	b	l:(r0),a
+	add	x,a	a1,x1
+	add	x1,b	a10,l:(r0)+
+	and	y1,b	x:(r0)+,r5
+	move	b1,n4
+	move	l:(r0)+,x		; next one's freq
+	move	x:(r4+n4),n5
+	nop
+	move	y:(r5+n5),a
+	add	y0,a
+	move	a,y0
+	; C2
+	move	l:(r0),a
+	add	x,a	a1,b
+	and	y1,b	a10,l:(r0)+
+	move	x:(r0)+,r5
+	move	b1,n4
+	move	x:(r0)+,r3		; bucket
+	move	x:(r4+n4),n5
+	move	x:(r0)-,r2		; next channel's code
+	move	y:(r5+n5),b
+	add	y0,b	x:(r3),a
+	add	a,b	y:(r0),r0	; the next channel
+	move	b,x:(r3)
+	jmp	(r2)
 ; ---------------------------------------------------------------------------
 start
 	ori	#3,mr			; no interrupt until the set-up is done
@@ -503,7 +820,7 @@ gt_idle	move	x:<WP,a			; words left to play
 	move	a1,a
 	cmp	x0,a
 	jlt	gt_undr			; nearly dry: nothing came in time
-	move	#>3400,x0
+	move	#>4000,x0
 	cmp	x0,a
 	jgt	gt_undr			; overtaken
 	move	#>LOW,x0
@@ -610,9 +927,6 @@ ini3
 	move	#O_TL8B,n0
 	move	#TL,x0
 	move	x0,x:(r0+n0)
-	move	#O_TLB,n0
-	move	#>TL+TLLEN,x0
-	move	x0,x:(r0+n0)
 	move	#O_CSHA,n0
 	move	#>NEVER,x0
 	move	x0,x:(r0+n0)
@@ -620,15 +934,32 @@ ini3
 	nop
 	move	(r0)+n0
 ini4
-	; channels
-	move	#CHS,r0
+	; the sample loop's data
+	move	#HOT,r0
 	clr	a
-	rep	#128
-	move	a,x:(r0)+
-	; routing per algorithm: restore, M1, M2, C1 destinations
-	move	#ROUTE,r0
-	move	#rtab,r1
-	do	#32,ini5
+	do	#128,ini4b
+	move	a,l:(r0)+
+ini4b
+	move	#OPS+O_HOTP,r0
+	move	#OPSIZE,n0
+	move	#HOT+H_OPS+2,r1
+	move	#>TL+TLLEN,x0
+	do	#8,ini4c
+	do	#4,ini4d
+	move	x0,x:(r1)
+	move	r1,x:(r0)+n0
+	move	(r1)+
+	move	(r1)+
+	move	(r1)+
+ini4d
+	move	(r1)+			; 16 words per channel, 12 of operators
+	move	(r1)+
+	move	(r1)+
+	move	(r1)+
+ini4c
+	move	#CODES,r0
+	move	#ctab,r1
+	do	#8,ini5
 	movem	p:(r1)+,x0
 	move	x0,x:(r0)+
 ini5
@@ -685,14 +1016,7 @@ ini9	movep	#0,x:TX
 	bset	#14,x:CRB		; SSI transmit interrupt
 	jmp	main
 
-rtab	dc	V_M2,V_C1,V_C2,V_MEM	; 0: M1-C1-MEM-M2-C2
-	dc	V_M2,V_MEM,V_C2,V_MEM	; 1
-	dc	V_M2,V_C2,V_C2,V_MEM	; 2
-	dc	V_C2,V_C1,V_C2,V_MEM	; 3
-	dc	V_MEM,V_C1,V_C2,V_OUT	; 4
-	dc	V_M2,V_C1,V_OUT,V_OUT	; 5 (M1 also to MEM and C2, see C_ALG5)
-	dc	V_MEM,V_C1,V_OUT,V_OUT	; 6
-	dc	V_MEM,V_OUT,V_OUT,V_OUT	; 7
+ctab	dc	alg0,alg1,alg2,alg3,alg4,alg5,alg6,alg7
 
 fbktab	dc	0,0,0,0,0,0,0,$4000,$8000,$10000,$20000,$40000,$80000,$100000,0,0
 
@@ -701,12 +1025,18 @@ fbktab	dc	0,0,0,0,0,0,0,$4000,$8000,$10000,$20000,$40000,$80000,$100000,0,0
 ev_op
 	jsr	op_addr			; r1 = operator
 	move	r1,r0
+	move	#O_HOTP,n0
+	nop
+	move	x:(r0+n0),r1
+	nop
+	move	(r1)-
+	move	(r1)-
 	jsr	get			; freq >> 16
-	move	a1,x:(r1)+		; FH
+	move	a1,x:(r1)
 	jsr	get			; freq & $ffff
 	rep	#8
 	asl	a
-	move	a1,x:(r1)+		; FL
+	move	a1,y:(r1)
 	move	#O_TL8B,n0
 	jsr	get
 	rep	#3
@@ -757,7 +1087,7 @@ ev_ch
 	move	a1,x:<CHNUM
 	rep	#4
 	asl	a			; * 16
-	move	#CHS,x0
+	move	#>HOT,x0
 	add	x0,a
 	move	a1,r0
 	jsr	get			; con << 8 | fb_shift
@@ -768,7 +1098,7 @@ ev_ch
 	move	#FBKT,r1
 	nop
 	move	x:(r1+n1),x0
-	move	#C_FBK,n0
+	move	#H_FBK,n0
 	nop
 	move	x0,x:(r0+n0)
 	move	x:<TMP,a
@@ -776,41 +1106,17 @@ ev_ch
 	lsr	a			; con
 	move	#>7,x0
 	and	x0,a
-	move	#>5,x0
-	cmp	x0,a
-	move	#0,b
-	jne	chn5
-	move	#>1,b
-chn5	move	#C_ALG5,n0
-	nop
-	move	b1,x:(r0+n0)
-	asl	a
-	asl	a			; con * 4
-	move	#ROUTE,x0
-	add	x0,a
-	move	a1,r1
-	move	#C_REST,n0
-	nop
-	move	x:(r1)+,x0
-	move	x0,x:(r0+n0)		; restore
-	move	#C_M1D,n0
-	nop
-	move	x:(r1)+,x0
-	move	x0,x:(r0+n0)		; M1
-	move	#C_M2D,n0
-	nop
-	move	x:(r1)+,x0
-	move	x0,x:(r0+n0)		; M2
-	move	#C_C1D,n0
-	nop
-	move	x:(r1)+,x0
-	move	x0,x:(r0+n0)		; C1
+	move	#CODES,r1
+	move	a1,n1
+	move	#H_CODE,n0
+	move	x:(r1+n1),x0
+	move	x0,y:(r0+n0)
 	jsr	get			; pan: bucket B_NONE + (bit 0 L, bit 1 R)
 	move	#>3,x0
 	and	x0,a
 	move	#B_NONE,x0
 	add	x0,a
-	move	#C_BUCK,n0
+	move	#H_BUCK,n0
 	nop
 	move	a1,x:(r0+n0)
 	jmp	main
@@ -851,12 +1157,12 @@ key1
 	jne	kyset
 	; KEY_ON: phase 0, attack, volume += (~volume * inc) >> 4
 	clr	b
-	move	#O_PH,n1
+	move	#O_HOTP,n1
 	nop
-	move	b,x:(r1+n1)
-	move	#O_PL,n1
+	move	x:(r1+n1),r2
 	nop
-	move	b,x:(r1+n1)
+	move	(r2)-
+	move	b,l:(r2)		; phase
 	move	#O_SHAR,n1
 	nop
 	move	x:(r1+n1),x0		; sh_ar
@@ -925,8 +1231,15 @@ ev_render
 	sub	x0,a
 	move	#>RMASK,x0
 	and	x0,a
-	move	#>LOW-820,x0
 	move	a1,a
+	move	x:<TMP,x0		; + this step's words
+	jclr	#15,x0,er_npc
+	move	#>$8000,y0
+	sub	y0,a
+	sub	y0,a
+er_npc	add	x0,a
+	add	x0,a
+	move	#>LOW,x0
 	cmp	x0,a
 	jlt	er_low
 	bclr	#3,x:HCR
@@ -945,11 +1258,10 @@ er_np	move	b,x:<PCMF
 	clr	a
 	move	a,x:<NACT
 	move	#OPS,r0
-	move	#CHS,r2
-	move	#ACTL,r3		; where the next active channel's addresses go
+	move	#HOT,r2
+	move	#HEAD,r3		; where the next active channel's addresses go
 	move	#OPSIZE,n0
 	do	#8,rn_chon
-	move	r0,y1			; the channel's M1
 	clr	b			; on?
 	do	#4,rn_opon
 	move	#O_STATE,n1
@@ -961,10 +1273,11 @@ er_np	move	b,x:<PCMF
 	move	#>EG_REL,x0
 	cmp	x0,a
 	jne	rn_on
-	move	#O_TLB,n1
+	move	#O_HOTP,n1
 	nop
-	move	x:(r1+n1),a
+	move	x:(r1+n1),r1
 	move	#>TL+TLLEN,x0
+	move	x:(r1),a
 	cmp	x0,a
 	jge	rn_skip			; released and below the threshold
 rn_on	move	#>1,b
@@ -973,32 +1286,28 @@ rn_opon
 	tst	b
 	jne	rn_act
 	; silent: what two more samples would leave behind
-	move	#C_FBP,n2
-	nop
-	move	b,x:(r2+n2)
-	move	#C_FBC,n2
-	nop
-	move	b,x:(r2+n2)
-	move	#C_MEMV,n2
-	nop
-	move	b,x:(r2+n2)
+	move	#H_MEM,n2
+	move	b,l:(r2)		; H_FB
+	move	b,y:(r2+n2)
 	jmp	rn_nx
 rn_act	move	x:<NACT,a
 	move	#>1,x0
 	add	x0,a
+	move	#H_CODE,n2
 	move	a1,x:<NACT
-	move	y1,x:(r3)+		; its M1, its C_REST
-	move	r2,a
-	move	#>C_REST,x0
-	add	x0,a
-	move	a1,x:(r3)
-	move	#C_NEXT,n2
+	move	r2,y:(r3)+		; its H, its code
+	move	y:(r2+n2),x0
+	move	x0,x:(r3)
+	move	#H_NEXT,n2
 	nop
 	lua	(r2)+n2,r3
-rn_nx	move	#CHSIZE,n2
+rn_nx	move	#HSIZE,n2
 	nop
 	move	(r2)+n2
 rn_chon
+	move	(r3)+			; after the last one: rn_chans
+	move	#>rn_chans,x0
+	move	x0,x:(r3)
 	move	x:<NACT,a
 	tst	a
 	jne	rn_frames
@@ -1082,9 +1391,11 @@ set_env
 	move	#>TL+TLLEN,x0
 	cmp	x0,a
 	tgt	x0,a
-	move	#O_TLB,n0
+	move	#O_HOTP,n0
 	nop
-	move	a1,x:(r0+n0)
+	move	x:(r0+n0),r1
+	nop
+	move	a1,x:(r1)
 	rts
 
 ; r0 = operator: from the rate of its current state, CSHA (the rate list it goes

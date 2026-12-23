@@ -61,6 +61,7 @@
 #include <cstdlib>
 #ifdef PCMFIN
 #include <cmath>
+#include "frontend/config.hpp"
 #endif
 #include "atari/options.hpp"
 #include "stdint.hpp"   // PERF_NOW/PERF_PRINTF (Test aid: -DPERF_PRINT, see below)
@@ -103,8 +104,8 @@ SegaPCM::SegaPCM(uint32_t clock, RomLoader* rom, uint8_t* ram, int32_t bank)
 }
 
 #ifdef PCMFIN
-// The drums are played at 12292 Hz from samples made for 12-24 kHz: taking the nearest sample
-// (as the arcade chip does at 31 kHz) folds their treble back into hiss. The samples are
+// The drums are played at 12292 Hz (16390 with sound_rate=16400) from samples made for
+// 12-24 kHz: taking the nearest sample (as the arcade chip does at 31 kHz) folds their treble back into hiss. The samples are
 // therefore brought here, once, to 4 times their rate through a low-pass filter; playing them
 // still takes the nearest one, so it costs nothing more.
 #define FINE_TAPS 16
@@ -114,6 +115,7 @@ void SegaPCM::init_fine()
 {
     fine_rom = (uint8_t*)malloc(max_addr * 4);
     if (!fine_rom) return;
+    const bool high = config.sound.rate > 14000;
     const uint32_t in_size = 0x10000 + FINE_TAPS;
     uint8_t* const in = (uint8_t*)malloc(in_size);
     if (!in) { free(fine_rom); fine_rom = 0; return; }
@@ -135,6 +137,22 @@ void SegaPCM::init_fine()
             }
             // One line per new sample; the 16 coefficients of each add up to 4096.
             int32_t s;
+            if (high)                                           // (the same, up to about 7.6 kHz)
+            {
+                s = 2048 + 18 * p[0] - 41 * p[1] + 72 * p[2] - 101 * p[3] + 112 * p[4] - 74 * p[5] - 122 * p[6] + 3684 * p[7]
+                        + 833 * p[8] - 467 * p[9] + 302 * p[10] - 189 * p[11] + 107 * p[12] - 53 * p[13] + 20 * p[14] - 5 * p[15];
+                *out++ = FINE_BYTE(s);
+                s = 2048 + 9 * p[0] - 15 * p[1] + 13 * p[2] + 11 * p[3] - 83 * p[4] + 246 * p[5] - 656 * p[6] + 3055 * p[7]
+                        + 2000 * p[8] - 730 * p[9] + 374 * p[10] - 193 * p[11] + 90 * p[12] - 34 * p[13] + 9 * p[14];
+                *out++ = FINE_BYTE(s);
+                s = 2048 + 9 * p[1] - 34 * p[2] + 90 * p[3] - 193 * p[4] + 374 * p[5] - 730 * p[6] + 2000 * p[7] + 3055 * p[8]
+                        - 656 * p[9] + 246 * p[10] - 83 * p[11] + 11 * p[12] + 13 * p[13] - 15 * p[14] + 9 * p[15];
+                *out++ = FINE_BYTE(s);
+                s = 2048 - 5 * p[0] + 20 * p[1] - 53 * p[2] + 107 * p[3] - 189 * p[4] + 302 * p[5] - 467 * p[6] + 833 * p[7]
+                        + 3684 * p[8] - 122 * p[9] - 74 * p[10] + 112 * p[11] - 101 * p[12] + 72 * p[13] - 41 * p[14] + 18 * p[15];
+                *out++ = FINE_BYTE(s);
+                continue;
+            }
             s = 2048 + p[0] + 41 * p[1] - 96 * p[2] + 61 * p[3] + 168 * p[4] - 530 * p[5] + 689 * p[6] + 2829 * p[7]
                     + 1365 * p[8] - 517 * p[9] + 14 * p[10] + 159 * p[11] - 112 * p[12] + 22 * p[13] + 17 * p[14] - 15 * p[15];
             *out++ = FINE_BYTE(s);
