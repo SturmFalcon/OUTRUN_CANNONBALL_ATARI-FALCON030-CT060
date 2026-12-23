@@ -149,7 +149,103 @@ c8_nopen:
 | -DC2P2: it pays only if the CT60 goes on computing meanwhile (tools/ct60/stovl2.cpp).
 | (Without `shadow`, every group turned and only compared at the end: slower, half of them are unchanged.)
 	.globl	_atari_c2p8b_row
-#ifndef C2P2
+#ifdef C2PXOR
+| [-DC2PXOR] `shadow` is what the screen really shows, so the bits of pen that differ from it, over
+| the 16 pixels, are exactly the bitplanes to write: no copy of the screen to read and keep up to
+| date. Of a pair of planes where only one changes, only that word is written (the ST-RAM bus has 16 bits).
+_atari_c2p8b_row:
+	movem.l	%d2-%d7/%a2-%a5,-(%sp)		| 10 regs = 40 bytes
+	move.l	44(%sp),%a0			| px
+	move.l	48(%sp),%a3			| shadow
+	move.l	52(%sp),%a2			| dst
+	move.l	56(%sp),%d0			| groups
+	lsl.l	#4,%d0
+	lea	(%a0,%d0.l),%a4			| end of px
+	move.l	#0x55555555,%d6
+	move.l	#0x33333333,%d7
+	bra.s	b8_loop
+	.balign	8
+b8_skip:
+	lea	16(%a3),%a3
+	lea	16(%a2),%a2
+	cmp.l	%a4,%a0
+	bcc.w	b8_done
+b8_loop:
+	move.l	(%a0)+,%d0			| p0 p1 p2 p3
+	move.l	(%a0)+,%d2			| p4 ...
+	move.l	(%a0)+,%d1			| p8 ...
+	move.l	(%a0)+,%d3			| p12 ...
+	move.l	(%a3),%d4
+	eor.l	%d0,%d4
+	move.l	4(%a3),%d5
+	eor.l	%d2,%d5
+	or.l	%d5,%d4
+	move.l	8(%a3),%d5
+	eor.l	%d1,%d5
+	or.l	%d5,%d4
+	move.l	12(%a3),%d5
+	eor.l	%d3,%d5
+	or.l	%d5,%d4
+	beq.s	b8_skip
+b8_conv:
+	move.l	%d0,(%a3)+
+	move.l	%d4,%d5
+	move.l	%d2,(%a3)+
+	swap	%d5
+	move.l	%d1,(%a3)+
+	or.l	%d5,%d4
+	move.l	%d3,(%a3)+
+	move.l	%d4,%d5
+	lsr.l	#8,%d5
+	or.l	%d5,%d4
+	move.l	%d4,%a5				| low byte: the planes that change
+	MERGE2	%d0,%d1,%d2,%d3,8,#0x00ff00ff	| p0 p8 p2 p10 | p1 p9 p3 p11 | the same + 4
+	MERGE2	%d0,%d2,%d1,%d3,4,#0x0f0f0f0f
+	MERGE2	%d0,%d1,%d2,%d3,1,%d6
+	swap	%d1
+	swap	%d3
+	move.w	%d0,%d4
+	move.w	%d2,%d5
+	move.w	%d1,%d0
+	move.w	%d3,%d2
+	move.w	%d4,%d1
+	move.w	%d5,%d3
+	swap	%d1
+	swap	%d3
+	MERGE2	%d0,%d1,%d2,%d3,2,%d7
+	move.l	%a5,%d4
+#ifdef C2PLONG						| always whole longs
+	.irp	r,%d0,%d1,%d2,%d3
+	move.l	#0xc0,%d5
+	and.l	%d4,%d5
+	beq.s	4f
+	move.l	\r,(%a2)
+4:	lsl.l	#2,%d4
+	addq.l	#4,%a2
+	.endr
+#else
+	.irp	r,%d0,%d1,%d2,%d3
+	add.b	%d4,%d4				| the two planes of this long
+	bcs.s	2f
+	add.b	%d4,%d4
+	bcc.s	4f
+	move.w	\r,2(%a2)
+	bra.s	4f
+2:	add.b	%d4,%d4
+	bcs.s	3f
+	swap	\r
+	move.w	\r,(%a2)
+	bra.s	4f
+3:	move.l	\r,(%a2)
+4:	addq.l	#4,%a2
+	.endr
+#endif
+	cmp.l	%a4,%a0
+	bcs.w	b8_loop
+b8_done:
+	movem.l	(%sp)+,%d2-%d7/%a2-%a5
+	rts
+#elif !defined(C2P2)
 _atari_c2p8b_row:
 	movem.l	%d2-%d7/%a2-%a6,-(%sp)		| 11 regs = 44 bytes
 	move.l	48(%sp),%a0			| px

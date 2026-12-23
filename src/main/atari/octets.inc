@@ -188,7 +188,9 @@ void e256_fond_drawn()
 
 void e256_forget(int i)
 {
+#ifndef C2PXOR                  // there `sh` is always what the screen shows: compare again, no more
     std::memset(buf[i].sh, NONE, PX8_SIZE);
+#endif
     for (int y = 0; y < S16_HEIGHT; y++) buf[i].dirty[y] = 0xFFFFF;
 }
 
@@ -211,6 +213,7 @@ void e256_row8(const uint8_t* px, int row, uint32_t cols)
     uint8_t* d = scr + row * row_bytes;
     cols |= cur->dirty[row];
     cur->dirty[row] = 0;
+    if (cols == 0xFFFFF) { atari_c2p8b_row(px, sh, d, COLS, cur->planes - scr); return; }
     for (int c = 0; c < COLS; )
     {
         if (!((cols >> c) & 1)) { if (!(cols >> c)) break; c++; continue; }
@@ -252,7 +255,7 @@ static bool tables_init()
     if (pen_lit) return false;
     uint8_t* m = (uint8_t*)std::malloc(65536 * 4);
     g_px8 = sheet_alloc(0); g_fond8 = sheet_alloc(0);
-    for (int i = 0; i < 3; i++) { buf[i].sh = sheet_alloc(NONE); buf[i].planes = sheet_alloc(0); }
+    for (int i = 0; i < 3; i++) { buf[i].sh = sheet_alloc(0); buf[i].planes = sheet_alloc(0); }
     if (!m || !g_px8 || !g_fond8) return false;
     for (int i = 0; i < 3; i++)
     {
