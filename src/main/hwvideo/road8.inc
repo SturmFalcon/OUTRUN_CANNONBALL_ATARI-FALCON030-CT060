@@ -4,6 +4,7 @@
     Copyright (c) port authors. See license.txt for more details.
 ***************************************************************************/
 #include <cstdlib>
+#include <cstring>
 
 // d[i] = tab[s[i]]
 static inline void road8_one(uint8_t* d, const uint8_t* s, const uint8_t* tab, int n)
@@ -164,6 +165,9 @@ void HWRoad::foreground8(uint8_t* pixels)
     Pens* cur = 0;
 #endif
 
+#ifdef ECRANS6
+    std::memset(g_e256_stripe, 2, S16_HEIGHT);
+#endif
     for (int y = 0; y < S16_HEIGHT; y++)
     {
         if (!g_row_draw[y]) continue;
@@ -178,6 +182,9 @@ void HWRoad::foreground8(uint8_t* pixels)
         const uint8_t* src1 = (data1 & 0x800) ? roads + 256 * 2 * 512 : roads + (0x100 + ((data1 >> 1) & 0xff)) * 512;
         const uint32_t col0 = roadram[0x600 + ((road_control & 4) ? (uint32_t)y : (data0 & 0x1ff))];
         const uint32_t col1 = roadram[0x600 + i1];
+#ifdef ECRANS6
+        g_e256_stripe[y] = (uint8_t)((control == 3 ? col1 : col0) & 1);
+#endif
         const int h0 = ((roadram[0x200 + i0] & 0xfff) - shift) & 0xfff;
         const int h1 = ((roadram[0x400 + i1] & 0xfff) - shift) & 0xfff;
 

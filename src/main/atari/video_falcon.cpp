@@ -644,25 +644,29 @@ void stpump_present_pending()
     }
 }
 
+#ifndef ECRANS6
+#define screen_at(i) screen_buffer[i]
+#endif
+
 // Shows the buffer just drawn, from the next vertical blank.
 void Render::flip_screen_base()
 {
     if (g_vsync_on && g_stpump_on && pump_job)
     {
         // Its list is written during the next picture; shown by present_pending().
-        pump_pending = screen_buffer[back_buffer];
+        pump_pending = screen_at(back_buffer);
         return;
     }
     if (g_vsync_on)
     {
         // Paced on the VBL (atari/vsync.hpp): shown exactly at the VBL the game loop chose.
-        vsync_queue(screen_buffer[back_buffer], g_present_vbl, g_vsync_idle);
+        vsync_queue(screen_at(back_buffer), g_present_vbl, g_vsync_idle);
         return;
     }
 #ifdef ECR256
     if (g_e256) e256_vbl();     // no VBL routine in this mode
 #endif
-    VsetScreen(-1L, (long)screen_buffer[back_buffer], (short)-1, (short)-1);
+    VsetScreen(-1L, (long)screen_at(back_buffer), (short)-1, (short)-1);
 }
 
 #ifdef ECR256
@@ -800,7 +804,12 @@ void Render::draw_frame(uint16_t* pixels)
     if (g_e256)
     {
         pal_dirty = false;
-        draw_frame256(pixels, draw_buffer, screen_buffer[draw_buffer], fal_stride, fal_lines, rgb565);
+#ifdef ECRANS6
+        int on = E256_SCREENS - 1;
+        while (on >= 0 && screen_at(on) != shown) on--;
+        draw_buffer = e256_nearest(on, back_buffer);
+#endif
+        draw_frame256(pixels, draw_buffer, screen_at(draw_buffer), fal_stride, fal_lines, rgb565);
         back_buffer = draw_buffer;
         return;
     }

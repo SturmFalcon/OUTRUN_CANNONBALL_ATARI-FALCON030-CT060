@@ -1,0 +1,2 @@
+# neuf.sh PAS TAG... : six scenes jamais vues par les reglages
+P=$1; shift; (for t in "$@"; do for s in "600 640 2" "1100 1140 1" "2100 2140 1" "2300 2340 0" "3000 3040 2" "2900 2940 1"; do echo "$t $s $P"; done; done | DS=n$P xargs -P4 -L1 bash /home/user/w/m/run.sh) | awk '{split($1,a,/[_.]/);s[a[2]]+=$7;n[a[2]]++;c[a[3]]=c[a[3]]" "a[2]":"$7} END{for(k in c)print k,c[k];for(k in s)print k,s[k]/n[k],n[k]}'

@@ -19,6 +19,14 @@ void e256_colour(uint32_t entry, uint16_t rgb);                 // the engine ch
 // Extra entries, for what is drawn over the game's picture.
 enum { E256_BLACK = 0x2000, E256_WHITE = 0x2001, E256_YELLOW = 0x2002, E256_ENTRIES = 0x2010 };
 
+#ifdef ECRANS6
+// [-DECRANS6] Six screens instead of three, in the same memory (they were allocated for 16 bits).
+enum { E256_SCREENS = 6 };
+extern uint8_t g_e256_stripe[224];                              // which stripe of the road every row shows, 2 = no road
+int e256_nearest(int shown, int waiting);                       // the free screen that needs the least work
+#else
+enum { E256_SCREENS = 3 };
+#endif
 void e256_begin(int buffer, uint8_t* screen);                   // picture -> screen: first, ...
 void e256_forget(int buffer);                                   // (its content is unknown)
 // ... then every row (cols: the 16-pixel columns that may have changed), ...

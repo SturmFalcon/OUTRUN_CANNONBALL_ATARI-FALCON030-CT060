@@ -182,3 +182,27 @@ Même branche. ms par image, [SIM] :
 - Sans aucun temps d'attente pour préparer les sprites, l'image à 60 images/s passe de 12,5 à 14,0 ms (avant PENS_MOVE).
 - Exactitude : 0 image différente sur 4 x 1500, 1600 sur 15 étapes, 450 en pause, 750 au menu [SIM].
   [H] 29,9 ms, pire 65 ms, inchangé. PRG par défaut inchangé (md5 7448b012).
+
+## Pistes inhabituelles, 2026-12-23 10:10 (Paris)
+
+Six scènes habituelles / six scènes neuves (`neuf.sh`), à 60 images/s, ms par image, [SIM] :
+
+| essai | habituelles | neuves | décision |
+|---|---|---|---|
+| départ (PENS_MOVE) | 12,19 | 11,59 | |
+| ECRANS6 : six écrans, reprise de celui qui a les mêmes bandes de route | 11,92 | 11,58 | gardé |
+| un seul écran, écrit derrière le faisceau (borne, sans la synchronisation) | 11,50 | 11,22 | à faire, demande le vrai CT60 |
+| BANDEPAL : bandes de la route par échange de couleurs | 12,28 | - | écarté (branche essai/bandepal-rejete-2312) |
+| défilement matériel du décor (Phase Scroll, borne, écritures seules) | -3 % en moyenne | - | écarté |
+
+- ECRANS6 : l'écran 256 couleurs n'occupe que la moitié de la place réservée pour le 16 bits, six écrans tiennent
+  donc dans la même ST-RAM (+ 0,4 Mo de Fast-RAM). Les bandes de la route reviennent au bout de quelques images,
+  selon la vitesse (`bandes.py`) : reprendre l'écran de cet âge évite de les réécrire. À 30 images/s :
+  12,06 contre 12,14. Prendre à chaque fois le meilleur écran du moment ne marche pas : les autres vieillissent
+  et ne servent plus jamais ; il faut choisir un âge et faire tourner les écrans.
+- Faisceau : écrire dans l'écran affiché ne laisse qu'une image d'écart. À 30 images/s c'est perdant (12,42 contre
+  12,14). Il faut commencer après la ligne 129 environ et avant la VBL, sinon l'image se déchire : l'écran caché
+  reste le secours.
+- BANDEPAL : 28 % de zones changées en moins sur la moitié basse à 60 images/s, mais les lignes blanches ne peuvent
+  plus partager la couleur de la route, il y a plus de morceaux à dessiner.
+- Exactitude ECRANS6 : 0 image différente (mêmes séries) [SIM], 0 fausse sur 500 [H] ; 29,9 ms, 0 coupure de son [H].

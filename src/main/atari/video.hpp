@@ -150,6 +150,9 @@ private:
     int shadow_multi;
     uint8_t* screen_buffer[3];   // triple buffering: never draw into the shown or the pending one
     int back_buffer;
+#ifdef ECRANS6
+    uint8_t* screen_at(int i) const { return screen_buffer[i % 3] + (i >= 3 ? fal_stride * fal_lines : 0); }
+#endif
     int fal_lines;        // lines of the chosen video mode (always >= S16_HEIGHT: the game is never cropped)
     int fal_stride;       // pixels per line of the chosen video mode (320, or 384 in overscan)
     int fal_xoff;         // first game column inside a line (centres the 320 pixels)
