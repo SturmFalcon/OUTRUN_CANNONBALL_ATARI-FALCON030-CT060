@@ -252,3 +252,26 @@ FAISCEAU y est, mais dort tant que `beam=1` n'est pas dans outrun.ini. RIEN DE T
   RGB (`reglages.sh`). `road_hres=1` n'a plus d'effet : la route par morceaux unis est complète et coûte moins.
 - RGB (écran 16 bits) : 40,2 -> 31,3 ms par image [H], grâce aux sprites gardés, au ciel fixe et au son sur DSP.
 - GCC 4.6.4 et 13 se mélangent si le second est lancé avec `-D_GLIBCXX_USE_CXX11_ABI=0` (taille de std::string).
+
+## Images trop longues et à-coups, 2026-12-23 14:05 (Paris)
+
+STurm, 23/12 : « Pas de saccades ? » Mesuré image par image sur trois conduites (10 800 images, 60 images/s) [SIM],
+puis la règle AUTO rejouée avec ces coûts (`auto.py`, logique et son ajoutés). Deux familles d'images longues :
+les virages chargés (16 à 23 ms, plusieurs dizaines de suite) et des pointes (30 à 44 ms) au changement de décor
+et sur la grille de départ, où les sprites ne sont pas encore prêts.
+
+| | avant | après |
+|---|---|---|
+| pire image | 44 ms | 34 ms |
+| grille de départ, moyenne | 28,9 ms | 25,9 ms |
+| moyenne des six scènes | 11,77 | 11,67 |
+| images en retard à 30 images/s fixes, temps x 1,18 | 44 sur 5 400 | 0 |
+| changements de cadence AUTO par minute (x 1 / x 1,18) | 7,3 / 3,3 | 3,7 / 2,0 |
+| à-coups par minute (x 1 / x 1,18) | 11,3 / 6,0 | 5,7 / 3,3 |
+
+- DIRECT2 : un sprite pas encore prêt est dessiné sans division (deux par ligne) et lit une seule table au lieu de
+  trois (2 Mo de Fast-RAM) ; le choix du numéro d'une nouvelle couleur commence par les plus proches.
+- AUTO_CALME : si 60 images/s ne tient pas 20 s après une montée, la montée suivante attend deux fois plus (3 s, 6 s...
+  une minute au plus). Prix : la part du temps passée à 60 images/s baisse de 35 à 28 % (x 1).
+- Garder une image d'avance de plus à 60 images/s (vsync_lat 2) : essayé dans auto.py, presque rien, écarté.
+- Exactitude : 0 image différente, mêmes séries que ci-dessus.
