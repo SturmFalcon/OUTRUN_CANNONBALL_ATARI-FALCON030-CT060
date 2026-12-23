@@ -35,12 +35,18 @@ public:
     // sample instead of two table look-ups. 0 when no channel plays.
     const int32_t* stream_update32();
 #endif
+#ifdef PCMFIN
+    void init_fine();
+#endif
 
 private:
     // PCM Chip Emulation
     uint8_t* ram;
     uint8_t* low;
     uint8_t* pcm_rom;
+#ifdef PCMFIN
+    uint8_t* fine_rom;    // the samples at 4 times their rate, low-passed (0 = not used)
+#endif
     int32_t max_addr;
     int32_t bankshift;
     int32_t bankmask;

@@ -59,6 +59,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include "atari/options.hpp"
 #include "stdint.hpp"   // PERF_NOW/PERF_PRINTF (Test aid: -DPERF_PRINT, see below)
 struct PcmCh
 {
@@ -92,11 +93,69 @@ SegaPCM::SegaPCM(uint32_t clock, RomLoader* rom, uint8_t* ram, int32_t bank)
 
     for (int32_t i = 0; i < 0x100; i++)
         ram[i] = 0xff;
+#ifdef PCMFIN
+    fine_rom = 0;
+    if (!atari_opt.pcm_raw) init_fine();
+#endif
 }
+
+#ifdef PCMFIN
+// The drums are played at 12292 Hz from samples made for 12-24 kHz: taking the nearest sample
+// (as the arcade chip does at 31 kHz) folds their treble back into hiss. The samples are
+// therefore brought here, once, to 4 times their rate through a low-pass filter; playing them
+// still takes the nearest one, so it costs nothing more.
+#define FINE_TAPS 16
+#define FINE_BYTE(s) ((s) < 0 ? 0 : (s) > 0xfffff ? 255 : (s) >> 12)
+#define FINE_MIN_DELTA 96       // slower samples (engine, crowd...) are played as before
+void SegaPCM::init_fine()
+{
+    fine_rom = (uint8_t*)malloc(max_addr * 4);
+    if (!fine_rom) return;
+    const uint32_t in_size = 0x10000 + FINE_TAPS;
+    uint8_t* const in = (uint8_t*)malloc(in_size);
+    if (!in) { free(fine_rom); fine_rom = 0; return; }
+    uint8_t* out = fine_rom;
+    for (int32_t base = 0; base < max_addr; base += 0x10000)    // one bank = one sample ROM
+    {
+        memset(in, 0x80, in_size);
+        memcpy(in + FINE_TAPS / 2 - 1, pcm_rom + base, 0x10000);
+        int32_t same = 0;                                       // equal samples in a row
+        for (int32_t i = 0; i < 0x10000; i++)
+        {
+            const uint8_t* const p = in + i;
+            same = p[15] == p[14] ? same + 1 : 0;
+            if (same >= FINE_TAPS - 1)                          // silence, empty ROM
+            {
+                out[0] = out[1] = out[2] = out[3] = p[0];
+                out += 4;
+                continue;
+            }
+            // One line per new sample; the 16 coefficients of each add up to 4096.
+            int32_t s;
+            s = 2048 + p[0] + 41 * p[1] - 96 * p[2] + 61 * p[3] + 168 * p[4] - 530 * p[5] + 689 * p[6] + 2829 * p[7]
+                    + 1365 * p[8] - 517 * p[9] + 14 * p[10] + 159 * p[11] - 112 * p[12] + 22 * p[13] + 17 * p[14] - 15 * p[15];
+            *out++ = FINE_BYTE(s);
+            s = 2048 - 10 * p[0] + 44 * p[1] - 58 * p[2] - 30 * p[3] + 241 * p[4] - 400 * p[5] + 105 * p[6] + 2542 * p[7]
+                    + 2022 * p[8] - 309 * p[9] - 194 * p[10] + 231 * p[11] - 91 * p[12] - 14 * p[13] + 33 * p[14] - 16 * p[15];
+            *out++ = FINE_BYTE(s);
+            s = 2048 - 16 * p[0] + 33 * p[1] - 14 * p[2] - 91 * p[3] + 231 * p[4] - 194 * p[5] - 309 * p[6] + 2022 * p[7]
+                    + 2542 * p[8] + 105 * p[9] - 400 * p[10] + 241 * p[11] - 30 * p[12] - 58 * p[13] + 44 * p[14] - 10 * p[15];
+            *out++ = FINE_BYTE(s);
+            s = 2048 - 15 * p[0] + 17 * p[1] + 22 * p[2] - 112 * p[3] + 159 * p[4] + 14 * p[5] - 517 * p[6] + 1365 * p[7]
+                    + 2829 * p[8] + 689 * p[9] - 530 * p[10] + 168 * p[11] + 61 * p[12] - 96 * p[13] + 41 * p[14] + p[15];
+            *out++ = FINE_BYTE(s);
+        }
+    }
+    free(in);
+}
+#endif
 
 SegaPCM::~SegaPCM()
 {
     delete[] low;
+#ifdef PCMFIN
+    free(fine_rom);
+#endif
 }
 
 void SegaPCM::init(int32_t rate, int32_t fps)
@@ -272,6 +331,9 @@ const int32_t* SegaPCM::stream_update32()
         const uint32_t end = (uint8_t)(regs[0x06] + 1);
         const uint32_t inc = inc_tab[regs[7]];
         const int32_t vol = ((int32_t)regs[2] << 16) + regs[3];
+#ifdef PCMFIN
+        const uint8_t* const fine = fine_rom && regs[7] >= FINE_MIN_DELTA && rom - pcm_rom < max_addr ? fine_rom + (rom - pcm_rom) * 4 : 0;
+#endif
 
         // The channel is played in runs without any test inside: up to the end bank, or up to
         // where the 24-bit address wraps.
@@ -292,6 +354,10 @@ const int32_t* SegaPCM::stream_update32()
                 if (inc * n <= left) run = n;
                 else run = (left + inc - 1) / inc;
             }
+#ifdef PCMFIN
+            if (fine) atari_pcm_run32(fine, p, addr << 2, inc << 2, vol, run);
+            else
+#endif
             atari_pcm_run32(rom, p, addr, inc, vol, run);
             addr = (addr + inc * run) & 0xffffff;
             p += run;

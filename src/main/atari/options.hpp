@@ -90,6 +90,8 @@
       st_buffer 0   68060 build: 1 = if the MMU makes the processor wait for each write to the
                     screens, let it go on computing (atari/stmode.inc); put back at the end. The
                     journal's STMODE line says whether it applies. Never tried on real hardware.
+      pcm_raw   0   68060 build: 1 = the drum samples are played as they are, with some hiss,
+                    instead of being cleaned once at start-up (hwaudio/segapcm.cpp).
       stpump    0   with vsync on a 68040/68060: screen writes of a picture spread over the next
                     picture's drawing, N longs at a time (1..16), to hide the ST-RAM bus behind
                     the computation (atari/stpump.hpp). 0 = off. Real hardware only can show a gain.
@@ -142,6 +144,9 @@ struct AtariOptions
 #endif
 #ifdef MODE_ST
     int st_buffer;                        // 1: screen writes go through the 68060's write buffer (atari/stmode.inc)
+#endif
+#ifdef PCMFIN
+    int pcm_raw;                          // 1: drum samples not cleaned at start-up (hwaudio/segapcm.cpp)
 #endif
 };
 

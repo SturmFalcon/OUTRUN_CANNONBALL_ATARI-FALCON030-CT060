@@ -171,6 +171,9 @@ void atari_load_options(const char* filename)
 #ifdef MODE_ST
         else if (!strcmp(key, "st_buffer"))    set_int(&atari_opt.st_buffer,    val, 0, 1);
 #endif
+#ifdef PCMFIN
+        else if (!strcmp(key, "pcm_raw"))      set_int(&atari_opt.pcm_raw,      val, 0, 1);
+#endif
         else if (!strcmp(key, "vrate"))
         {
             int v = atoi(val);

@@ -215,6 +215,7 @@ Chaque option est décrite dans [`outrun.ini.example`](outrun.ini.example) (en a
 | `road_hres` | 0 / 1 | 0 | Route calculée en demi-résolution horizontale (+5 %) ; sans effet dans `CB060.TOS`, où la route est toujours complète |
 | `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, à 60 images/s seulement : l'image est écrite dans l'écran affiché, derrière le faisceau (un peu plus rapide). Jamais essayé sur une vraie machine : revenir à 0 si l'image se déchire |
 | `st_buffer` | 0 / 1 | 0 | `CB060.TOS` : 1 = si les réglages du MMU du CT60 font attendre le processeur à chaque écriture à l'écran, le laisser calculer pendant ce temps ; remis en place à la fin du jeu. Jamais essayé sur une vraie machine |
+| `pcm_raw` | 0 / 1 | 0 | `CB060.TOS` : 1 = les sons de batterie sont joués comme avant, avec un peu de souffle, au lieu d'être nettoyés une fois au démarrage |
 | `cadence` | 0..4 | 0 | Pas de jeu entre deux images : 0 = auto, 1 = 30 i/s, 2 = 15, 3 = 10, 4 = 7,5 |
 | `fps` | 0, 10..30 | 0 | Nombre d'images par seconde fixe entre les deux (par ex. 25 ou 20), remplace `cadence` ; le jeu ralentit si la machine ne peut pas en dessiner autant |
 | `sound` | 0 / 1 / 2 | 2 | 0 = muet, 1 = son toujours calculé, 2 = son calculé seulement s'il reste du temps CPU |
