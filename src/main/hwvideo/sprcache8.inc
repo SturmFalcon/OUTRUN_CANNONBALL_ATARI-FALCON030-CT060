@@ -214,6 +214,21 @@ namespace sprcache8
     }
     static inline void darken(uint8_t* d, int n)
     {
+        for (; n > 0 && ((unsigned long)d & 3); n--, d++) *d = DARK(*d);
+        // Mostly over the road, where long after long is the same.
+        uint32_t seen = 0, dark = 0;
+        for (bool any = false; n >= 4; n -= 4, d += 4)
+        {
+            const uint32_t v = *(const long8*)d;
+            if (v != seen || !any)
+            {
+                seen = v; any = true;
+                const uint8_t a = DARK(d[0]);
+                if (v == (v & 255) * 0x01010101u) dark = a * 0x01010101u;
+                else dark = (uint32_t)a << 24 | (uint32_t)DARK(d[1]) << 16 | (uint32_t)DARK(d[2]) << 8 | DARK(d[3]);
+            }
+            *(long8*)d = dark;
+        }
         for (; n > 0; n--, d++) *d = DARK(*d);
     }
     // All the runs of a row that is wholly inside the window.
@@ -381,15 +396,19 @@ namespace sprcache8
                         const int32_t dpos = flip ? -hzoom : hzoom;
                         const int32_t nine = 9;
                         int32_t n = k1 - k0;
+                        int32_t at = pos >> 9;          // one pixel ahead, so that no address waits for its register
+                        pos += dpos;
+                        const int16_t* tp = t;
+                        int32_t step = dpos, shift = nine, dx = xdelta;
                         while (n > 0)
                         {
                             uint32_t v = 0;             // pixels with a pen or nothing to draw; stops on another
                             int32_t c;
                             __asm__ volatile (
-                                "1:  move.l  %1,%4           \n"
-                                "    asr.l   %8,%4           \n"
-                                "    move.b  (%5,%4.l),%2    \n"
+                                "1:  move.b  (%5,%10.l),%2   \n"
+                                "    move.l  %1,%10          \n"
                                 "    add.l   %7,%1           \n"
+                                "    asr.l   %8,%10          \n"
                                 "    move.w  (%6,%2.l*2),%4  \n"
                                 "    bmi.s   3f              \n"
                                 "    move.b  %4,(%0)         \n"
@@ -400,8 +419,8 @@ namespace sprcache8
                                 "3:  addq.w  #1,%4           \n"       // HOLE = -1
                                 "    beq.s   2b              \n"
                                 "4:                          \n"
-                                : "+a" (d), "+d" (pos), "+d" (v), "+d" (n), "=&d" (c)
-                                : "a" (src), "a" (t), "r" (dpos), "d" (nine), "r" (xdelta) : "cc", "memory");
+                                : "+a" (d), "+d" (pos), "+d" (v), "+d" (n), "=&d" (c), "+a" (src), "+a" (tp), "+r" (step), "+d" (shift), "+r" (dx), "+d" (at)
+                                : : "cc", "memory");
                             if (n <= 0) break;
                             put(d, t, v, color);
                             d += xdelta;
