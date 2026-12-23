@@ -113,6 +113,7 @@ static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b,
         uint8_t* l = d + (x & ~3);
         uint8_t* end = d + ((e + 3) & ~3);
         uint32_t k = x & 3;
+        __asm__ ("" : "+d" (k));             // no bit field instruction, 7 cycles on a 68060
         if (k)                                  // k pixels of the first long are kept
         {
             const uint32_t m = 0xffffffffu << (32 - 8 * k);
