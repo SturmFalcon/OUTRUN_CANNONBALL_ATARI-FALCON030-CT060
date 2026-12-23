@@ -305,3 +305,13 @@ par pas de jeu, sans logique ni son. Tout [SIM], ms par image.
 - Exactitude : 0 image différente (4 x 1500, 15 étapes 1600, pause 450, menu 750, réglages VGA et RGB). ROWCHECK
   0 / 400 [H]. CB030 (779016a4) et CLASSIQUE=1 (7448b012) inchangés.
 - [H] VGA 29,7 à 28,3 ms ; RGB 31,1 ; aucune image en retard ; 0 manque de son.
+
+## Route et lignes partielles, 2026-12-23 22:20 à 22:25 (Paris)
+
+- ROUTE_ASM : les aplats d'une ligne de route en assembleur, tout dans les registres. 16,63 à 16,51.
+- C2PCOLS : les groupes changés d'une ligne traités en un appel au lieu d'un par suite de groupes, et la lecture
+  d'avance (C2PAHEAD) saute ceux qui ne sont pas à faire. 16,51 à 16,41 ; décor fixe (700-720) 11,05 à 10,55.
+- Écarté : draw() (sprites déjà prêts) en assembleur, 16,61 contre 16,63 : ce sont les lectures de la mémoire qui
+  coûtent, pas les instructions. Début d'aplat écrit non aligné, en C : 16,65.
+- Exactitude : 0 image différente (4 x 600, 15 étapes 1600, pause 450, menu 750). CB030 inchangé (779016a4).
+- [H] VGA 28,3 à 27,6 ms, RGB 31,1 ; `vrate=30` : 30 images/s tenues dans Hatari sur la première étape.

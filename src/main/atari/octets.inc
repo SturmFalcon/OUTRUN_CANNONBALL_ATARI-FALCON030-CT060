@@ -3,6 +3,7 @@
     Included by video256.inc in place of the part that works with indices.
     Copyright (c) port authors. See license.txt for more details.
 ***************************************************************************/
+extern "C" void atari_c2p8b_cols(const uint8_t* px, uint8_t* shadow, uint8_t* dst, uint32_t cols);
 extern "C" void atari_c2p8b_row(const uint8_t* px, uint8_t* shadow, uint8_t* dst, uint32_t groups, long copy);
 
 uint8_t* g_px8 = 0;
@@ -375,6 +376,10 @@ void e256_row8(const uint8_t* px, int row, uint32_t cols)
     cols |= cur->dirty[row];
     cur->dirty[row] = 0;
     if (cols == 0xFFFFF) { atari_c2p8b_row(px, sh, d, COLS, cur->planes - scr); return; }
+#if defined(C2PCOLS) && defined(C2PXOR)
+    if (cols) atari_c2p8b_cols(px, sh, d, cols);
+    return;
+#endif
     for (int c = 0; c < COLS; )
     {
         if (!((cols >> c) & 1)) { if (!(cols >> c)) break; c++; continue; }
