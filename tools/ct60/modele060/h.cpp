@@ -69,8 +69,21 @@ bool g_vsync_on=true; uint32_t g_present_vbl=0; void(*g_vsync_idle)()=0; volatil
 void vsync_queue(const void*b,uint32_t,void(*)()){ phys=b;
 #ifdef ECR256
  e256_vbl();
+#ifdef BANDEPAL
+ e256_shown(g_e256_side);
+#endif
 #endif
 }
+#ifdef FAISCEAU
+bool g_beam_on=true,g_beam_in_time=true; uint32_t g_beam_vbl,g_beam_waited,g_beam_pics,g_beam_missed,g_beam_torn,g_beam_stalls;
+#ifdef SPRCACHE
+bool beam_start(){ static int k=0; k++; static int at=getenv("ATT")?atoi(getenv("ATT")):30; for(int i=0;i<at;i++){ sprcache::idle(); e256_idle(); }
+#ifdef ECR256
+ e256_vbl();
+#endif
+ return k%200<170||!at; } void beam_row(int){} void beam_end(){}
+#endif
+#endif
 Input input; Input::Input(){memset(this,0,sizeof *this);} Input::~Input(){}
 bool Input::is_pressed(presses p){return keys[p];} bool Input::is_pressed_clear(presses p){bool r=keys[p];keys[p]=false;return r;} bool Input::has_pressed(presses p){return keys[p]&&!keys_old[p];}
 static int conduite=0;
@@ -108,6 +121,11 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
     { static int nb=getenv("REPOS")?atoi(getenv("REPOS")):400; for(int i=0;i<nb;i++){ sprcache::idle(); e256_idle(); } }
 #endif
 
+    { static int df=getenv("DUMPF")?atoi(getenv("DUMPF")):-1; if(frame==df){ FILE*q=fopen(getenv("DUMPN"),"wb"); fwrite(decode(phys),2,320*240,q);
+#ifdef OCTETS
+ extern uint8_t* g_px8; fwrite(g_px8,1,320*224,q);
+#endif
+ fclose(q); fprintf(stderr,"pens gc %lu manques %lu\n",(unsigned long)g_e256_gc,(unsigned long)g_e256_short); _exit(0);} }
     if(m){ n++; const uint32_t*q=(const uint32_t*)px; const uint32_t*s=(const uint32_t*)decode(phys); for(int i=0;i<320*120;i++){crc^=s[i];crc=(crc<<5|crc>>27)*0x9E3779B1u;}
       if(getenv("CRCP")){ uint32_t c=0; for(int i=0;i<320*120;i++){c^=s[i];c=(c<<5|c>>27)*0x9E3779B1u;} printf("P %d %08lx gs %d\n",frame,(unsigned long)c,(int)outrun.game_state);}
       if(d){ static FILE*f=fopen(d,"wb"); 

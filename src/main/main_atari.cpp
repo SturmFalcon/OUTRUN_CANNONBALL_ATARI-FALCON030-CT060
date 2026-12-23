@@ -876,6 +876,25 @@ static void main_loop_vsync()
         else
         {
             g_present_vbl = S + atari_opt.vsync_lat;
+#ifdef FAISCEAU
+            // Into the screen on display once the pictures have been in time for a while; a miss
+            // puts it off, for longer and longer. (Entering shows one picture less, leaving holds one.)
+            g_beam_vbl = S;
+            g_beam_waited = 0;
+            {
+#ifdef FAISCEAU_TOUT                        // test aid: at any rate, not only 60/s
+                const bool may = true;
+#else
+                const bool may = n == 1;
+#endif
+                static int good = 0, wanted = 60;
+                static uint32_t missed = 0;
+                if (!may) { g_beam_on = false; good = 0; }
+                else if (missed != g_beam_missed) { good = 0; if (wanted < 1920) wanted *= 2; }
+                else if (!g_beam_on) { good = g_beam_in_time ? good + 1 : 0; if (good >= wanted) g_beam_on = true; }
+                missed = g_beam_missed;
+            }
+#endif
 #ifdef SHOTHALVES
             // Test aid (-DSHOTHALVES, with -DAUTOPLAY -DDUMP_INDEX): the engine's picture after a
             // given number of half steps, IXhhhhh.BIN, whatever the picture rate: two builds can then
@@ -892,7 +911,12 @@ static void main_loop_vsync()
 #ifdef BENCH_N
             if (late && renders >= BENCH_START) b_late++;
 #endif
+#ifdef FAISCEAU
+            const uint32_t r = fine_now() - g1 - g_beam_waited;
+            idle += g_beam_waited;
+#else
             const uint32_t r = fine_now() - g1;
+#endif
             R = (3 * R + r) / 4;
             R_peak -= R_peak / 16; if (r > R_peak) R_peak = r;
             renders++;
@@ -972,6 +996,9 @@ static void main_loop_vsync()
                     FILE* tf = fopen("JOURNAUX\\CBBENCH.LOG", "a");
                     if (tf)
                     {
+#ifdef FAISCEAU
+                        fprintf(tf, "BEAM pictures=%lu missed=%lu torn=%lu stalls=%lu\r\n", (unsigned long)g_beam_pics, (unsigned long)g_beam_missed, (unsigned long)g_beam_torn, (unsigned long)g_beam_stalls);
+#endif
                         fprintf(tf, "DEAREST");
                         for (int k = 0; k < 4; k++) fprintf(tf, " %lums@%lu(gc %lu)", (unsigned long)b_top[k][0], (unsigned long)b_top[k][1], (unsigned long)b_top[k][2]);
 #ifdef SPRCACHE

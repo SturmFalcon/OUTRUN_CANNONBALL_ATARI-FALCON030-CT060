@@ -644,6 +644,9 @@ void stpump_present_pending()
     }
 }
 
+#ifdef FAISCEAU
+static bool in_place = false;       // the picture goes into the screen on display (vsync.hpp)
+#endif
 #ifndef ECRANS6
 #define screen_at(i) screen_buffer[i]
 #endif
@@ -651,6 +654,9 @@ void stpump_present_pending()
 // Shows the buffer just drawn, from the next vertical blank.
 void Render::flip_screen_base()
 {
+#ifdef FAISCEAU
+    if (in_place) return;               // it is there already
+#endif
     if (g_vsync_on && g_stpump_on && pump_job)
     {
         // Its list is written during the next picture; shown by present_pending().
@@ -705,6 +711,9 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
 #endif
     for (int r = 0; r < S16_HEIGHT; r++)
     {
+#ifdef FAISCEAU
+        if (in_place && !(r & 7)) beam_row(r);
+#endif
 #ifdef OCTETS
         static uint8_t line[S16_WIDTH] __attribute__((aligned(4)));
         const uint8_t* px = g_px8 + g_row_src[r] * S16_WIDTH;
@@ -743,6 +752,9 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
 #endif
     }
     e256_end();
+#ifdef FAISCEAU
+    if (in_place) beam_end();
+#endif
     if (pause_engine || g_quit_confirm) e256_forget(buffer);
 #ifdef STAGEPROF
     g_stage[7] += PERF_NOW() - tcv;
@@ -808,6 +820,18 @@ void Render::draw_frame(uint16_t* pixels)
         int on = E256_SCREENS - 1;
         while (on >= 0 && screen_at(on) != shown) on--;
         draw_buffer = e256_nearest(on, back_buffer);
+#ifdef FAISCEAU
+        in_place = false;
+        if (g_vsync_on && on >= 0 && !pause_engine && !g_quit_confirm && !g_take_screenshot)
+            in_place = beam_start();
+        else
+            g_beam_on = g_beam_in_time = false;
+        if (in_place)
+        {
+            shown = (const uint8_t*)Physbase();     // a queued picture may have come meanwhile
+            for (int i = 0; i < E256_SCREENS; i++) if (screen_at(i) == shown) draw_buffer = i;
+        }
+#endif
 #endif
         draw_frame256(pixels, draw_buffer, screen_at(draw_buffer), fal_stride, fal_lines, rgb565);
         back_buffer = draw_buffer;

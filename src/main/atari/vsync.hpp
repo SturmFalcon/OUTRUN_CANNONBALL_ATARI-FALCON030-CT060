@@ -36,3 +36,20 @@ bool vsync_waiting();               // a queued picture is not on screen yet
 extern bool g_vsync_on;
 extern uint32_t g_present_vbl;
 extern void (*g_vsync_idle)();
+
+#ifdef FAISCEAU
+/* [-DFAISCEAU, needs ECRANS6] At 60 pictures/s, writing into the very screen on display.
+   Only what differs from the picture a screen holds is written, and the screen on display holds
+   the last one: nothing is nearer to the new one. No tearing as long as every row is written
+   after the beam has shown it and before the beam comes back to it. The picture appears at the
+   VBL that ends its group of halves, one VBL earlier than a queued one.
+   Where the beam is comes from the time since the VBL (Timer C), not from the video counter. */
+extern bool     g_beam_on;          // main loop: pictures are written that way now
+extern uint32_t g_beam_vbl;         // the VBL at which the picture being made must appear
+extern bool     g_beam_in_time;     // it could have been (told by beam_start(), even when g_beam_on is false)
+extern uint32_t g_beam_waited;      // 26 us units spent waiting for the beam, not to be counted as work
+extern uint32_t g_beam_pics, g_beam_missed, g_beam_torn, g_beam_stalls;     // test aid
+bool beam_start();                  // waits for the right moment; false: use a hidden screen
+void beam_row(int row);             // before rows row..row+7
+void beam_end();
+#endif

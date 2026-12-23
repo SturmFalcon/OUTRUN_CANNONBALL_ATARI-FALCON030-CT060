@@ -206,3 +206,28 @@ Six scènes habituelles / six scènes neuves (`neuf.sh`), à 60 images/s, ms par
 - BANDEPAL : 28 % de zones changées en moins sur la moitié basse à 60 images/s, mais les lignes blanches ne peuvent
   plus partager la couleur de la route, il y a plus de morceaux à dessiner.
 - Exactitude ECRANS6 : 0 image différente (mêmes séries) [SIM], 0 fausse sur 500 [H] ; 29,9 ms, 0 coupure de son [H].
+
+## Écrire derrière le faisceau (FAISCEAU), 2026-12-23 10:32 (Paris)
+
+Option `-DFAISCEAU` (avec ECRANS6), à 60 images/s seulement. JAMAIS ESSAYÉE SUR LE VRAI CT60.
+
+| à 60 images/s, ms par image [SIM] | habituelles | neuves |
+|---|---|---|
+| ECRANS6 | 11,91 | 11,56 |
+| + FAISCEAU (attentes non comptées) | 11,50 | 11,21 |
+
+- Principe : la nouvelle image est écrite dans l'écran affiché, chaque ligne après le passage du faisceau et avant
+  son retour. Elle apparaît une VBL plus tôt qu'avec un écran caché. La position vient du temps écoulé depuis la
+  VBL (Timer C), pas du compteur vidéo.
+- La boucle y passe après 60 images de suite prêtes à temps, et revient aux écrans cachés dès qu'une image manque sa
+  VBL ; l'attente avant un nouvel essai double à chaque fois. Entrer saute une image, sortir en garde une deux VBL.
+- `tools/ct60/faisceau/simule.py` fait tourner le vrai vsync.cpp avec une horloge et un faisceau simulés : 0 tranche
+  déchirée sur 2,4 millions, que la VBL tombe au début ou à la fin du retour vertical. La première marge (1,95 ms)
+  était trop courte de 26 us, l'essai l'a montré.
+- [H] Hatari est trop lent pour 60 images/s. Avec `-DFAISCEAU_TOUT` (essai, toutes cadences) à 15 images/s :
+  286 images écrites ainsi, 1 manquée, 0 déchirure d'après les heures relevées, 0 coupure de son. Hatari ne montre
+  pas les déchirures lui-même, et ROWCHECK est trop lent pour contrôler ce mode : il n'a vérifié que les écrans cachés.
+- Au journal : BEAM pictures / missed / torn / stalls. À régler sur la machine : `beam_last` (vsync.cpp).
+- Exactitude [SIM] : 0 image différente, avec du travail d'attente entre le dessin et l'écriture.
+- Correction ECRANS6 : avec six écrans et peu d'attente, les 254 numéros de couleurs pouvaient manquer (8 images
+  approchées sur 1600 dans le parcours des 15 étapes). Seuls les trois derniers écrans protègent maintenant leurs numéros.
