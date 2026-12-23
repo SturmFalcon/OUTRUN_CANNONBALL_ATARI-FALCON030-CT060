@@ -156,7 +156,12 @@ void HWRoad::foreground8(uint8_t* pixels)
     uint32_t last0 = none, last1 = none;                    // colours the tables were made for
     uint8_t c0[8], c1[8], lut[64], tab0[8];
 #ifdef ROUTEPLATS
-    uint32_t pen4[64];                                      // the same as lut, four times each
+    // The same as lut, four times each; the stripes bring the same few pairs of colours back again and again.
+    struct Pens { uint32_t now0, now1, pen[64]; };
+    enum { SETS = 6 };
+    static Pens set[SETS];
+    int sets = 0, last_set = 0;
+    Pens* cur = 0;
 #endif
 
     for (int y = 0; y < S16_HEIGHT; y++)
@@ -178,6 +183,14 @@ void HWRoad::foreground8(uint8_t* pixels)
 
         const uint32_t now0 = control == 3 ? none - 1 : (col0 << 1) | ((data0 >> 9) & 1);
         const uint32_t now1 = control == 0 ? none - 1 : (col1 << 1) | ((data1 >> 9) & 1);
+#ifdef ROUTEPLATS
+        if (flats && (now0 != last0 || now1 != last1))
+        {
+            int k = 0;
+            while (k < sets && (set[k].now0 != now0 || set[k].now1 != now1)) k++;
+            if (k < sets) { cur = &set[k]; last0 = now0; last1 = now1; }
+        }
+#endif
         if (now0 != last0 || now1 != last1)
         {
             if (control != 3)
@@ -205,6 +218,10 @@ void HWRoad::foreground8(uint8_t* pixels)
                     tab0[p0] = lut[p0 * 8 + 3];
                 }
 #ifdef ROUTEPLATS
+            if (sets < SETS) cur = &set[sets++];
+            else { cur = &set[last_set]; last_set = (last_set + 1) % SETS; }
+            cur->now0 = now0; cur->now1 = now1;
+            uint32_t* const pen4 = cur->pen;
             for (int i = 0; i < 5; i++)
                 for (int k = 0; k < 5; k++)
                 {
@@ -220,7 +237,7 @@ void HWRoad::foreground8(uint8_t* pixels)
             const uint32_t r0 = (data0 & 0x800) || control == 3 ? 512 : (data0 >> 1) & 0xff;
             const uint32_t r1 = (data1 & 0x800) || control == 0 ? 512 : 0x100 + ((data1 >> 1) & 0xff);
             road8_flats(pixels + y * W, flats + flat_row[r0], h0 < 0x200 ? h0 : h0 - 0x1000,
-                        flats + flat_row[r1], h1 < 0x200 ? h1 : h1 - 0x1000, pen4, W);
+                        flats + flat_row[r1], h1 < 0x200 ? h1 : h1 - 0x1000, cur->pen, W);
             continue;
         }
 #endif
