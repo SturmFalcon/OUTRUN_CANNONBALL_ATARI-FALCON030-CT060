@@ -8,10 +8,9 @@ struct Tile8
 {
     uint32_t key;                       // code << 8 | palette; 0 = empty slot (tile 0 is never drawn)
     uint32_t ver;
-    uint8_t  solid;                     // no hole at all
-    uint8_t  full[8];                   // per row: 0 nothing to draw, 1 with holes, 2 opaque
+    uint8_t  full[8];                   // per row: 0 nothing to draw, 1 with holes, 2 opaque; full[0] = 3: all opaque
     uint8_t  px[64], mask[64];          // mask: 0xFF where the background shows through
-};
+};                                      // 9 cache lines: the pixels never straddle two
 enum { TILE8_SLOTS = 8192 };
 static Tile8* tile8_tab = 0;
 
@@ -25,7 +24,7 @@ static void __attribute__((noinline)) tile8_make(Tile8* t, const uint32_t* tiles
     t->key = code << 8 | colour;
     uint8_t* p = t->px;
     uint8_t* m = t->mask;
-    t->solid = 1;
+    int whole = 0;
     for (int r = 0; r < 8; r++)
     {
         uint32_t w = tiles[(code << 3) + r];
@@ -38,8 +37,9 @@ static void __attribute__((noinline)) tile8_make(Tile8* t, const uint32_t* tiles
             *m++ = v ? 0 : 0xff;
         }
         t->full[r] = n == 0 ? 0 : n == 8 ? 2 : 1;
-        if (n < 8) t->solid = 0;
+        whole += n == 8;
     }
+    if (whole == 8) t->full[0] = 3;
     t->ver = g_pal_ver[colour];         // after PEN(), which may have taken pens back
 }
 
@@ -51,7 +51,10 @@ static inline const Tile8* tile8_get(const uint32_t* tiles, uint32_t code, uint3
 }
 static inline bool tile8_ready()
 {
-    return tile8_tab || (tile8_tab = (Tile8*)calloc(TILE8_SLOTS, sizeof(Tile8)));
+    if (tile8_tab) return true;
+    uint8_t* m = (uint8_t*)calloc(TILE8_SLOTS + 1, sizeof(Tile8));
+    if (m) tile8_tab = (Tile8*)(((unsigned long)m + 15) & ~15ul);
+    return m != 0;
 }
 // gcc must not turn the tests with this mask into bit field instructions, 7 cycles each on a 68060.
 static inline uint32_t plain(uint32_t v) { __asm__ ("" : "+d" (v)); return v; }
@@ -62,7 +65,7 @@ static inline void tile8_draw(uint8_t* d, const Tile8* t, uint32_t rows)
     const long8* p = (const long8*)t->px;
     const long8* m = (const long8*)t->mask;
     const uint8_t* f = t->full;
-    if (t->solid && rows == 0xff)
+    if (*f == 3 && rows == 0xff)
     {
         for (int r = 0; r < 4; r++, p += 4, d += 2 * S16_WIDTH)
         {
@@ -76,7 +79,7 @@ static inline void tile8_draw(uint8_t* d, const Tile8* t, uint32_t rows)
     {
         if (!(rows & 1) || !*f) continue;
         long8* l = (long8*)d;
-        if (*f == 2) { l[0] = p[0]; l[1] = p[1]; }
+        if (*f >= 2) { l[0] = p[0]; l[1] = p[1]; }
         else { l[0] = (l[0] & m[0]) | p[0]; l[1] = (l[1] & m[1]) | p[1]; }
     }
 }
