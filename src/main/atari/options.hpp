@@ -96,6 +96,7 @@
                     2 kHz). 0 = as on the arcade machine. Not with pcm_raw=1.
       sound_rate 12300  68060 build: 16400 = music and sound effects computed and played at 16390
                     samples per second instead of 12292: treble up to 8.2 kHz instead of 6.1.
+                    Needs fm_dsp = 1 and mod = 0; 12300 is used otherwise.
       stpump    0   with vsync on a 68040/68060: screen writes of a picture spread over the next
                     picture's drawing, N longs at a time (1..16), to hide the ST-RAM bus behind
                     the computation (atari/stpump.hpp). 0 = off. Real hardware only can show a gain.

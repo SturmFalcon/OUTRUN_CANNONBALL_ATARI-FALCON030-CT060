@@ -69,6 +69,8 @@ public:
 
 #ifdef SND24
     static const uint32_t MAX_FRAMES = 1024;  // the DSP's output buffers (fm_dsp24_p56.h)
+#elif defined(SNDDSP)
+    static const uint32_t MAX_FRAMES = 1024;  // (nothing read back: a step only has to fit the DSP's queue)
 #else
     static const uint32_t MAX_FRAMES = 512;   // the DSP's output buffers
 #endif

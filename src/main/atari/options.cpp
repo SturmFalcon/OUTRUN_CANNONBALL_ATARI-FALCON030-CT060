@@ -196,6 +196,10 @@ void atari_load_options(const char* filename)
         }
     }
     fclose(f);
+#ifdef SNDDSP
+    // Only the DSP can compute the sound that fast: without it, or if a .mod may take it, 12300.
+    if (!atari_opt.fm_dsp || atari_opt.mod) config.sound.rate = 12300;
+#endif
     build_rows(atari_opt.vscale);
 }
 
