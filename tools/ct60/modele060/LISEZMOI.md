@@ -231,3 +231,24 @@ Option `-DFAISCEAU` (avec ECRANS6), à 60 images/s seulement. JAMAIS ESSAYÉE SU
 - Exactitude [SIM] : 0 image différente, avec du travail d'attente entre le dessin et l'écriture.
 - Correction ECRANS6 : avec six écrans et peu d'attente, les 254 numéros de couleurs pouvaient manquer (8 images
   approchées sur 1600 dans le parcours des 15 étapes). Seuls les trois derniers écrans protègent maintenant leurs numéros.
+
+## Dans la version normale, et nouvelles pistes, 2026-12-23 11:54 (Paris)
+
+STurm, 23/12 : « intègre les améliorations et optimise encore ». `build_atari.sh` met maintenant toutes ces options
+dans CB060.TOS ; `CLASSIQUE=1` donne l'ancienne version, à l'octet près (md5 7448b012). CB030.TOS ne change pas.
+FAISCEAU y est, mais dort tant que `beam=1` n'est pas dans outrun.ini. RIEN DE TOUT CELA N'A ENCORE TOURNÉ SUR LE VRAI CT60.
+
+| piste, ms par image à 60 images/s [SIM] | habituelles | neuves | |
+|---|---|---|---|
+| avant (avec FAISCEAU) | 11,50 | 11,21 | |
+| TEXTE_GARDE : le texte inchangé n'est ni effacé, ni redessiné, ni comparé | 11,34 | 10,83 | gardé |
+| le même sans FAISCEAU (réglage par défaut) | 11,77 | - | (11,91 avant) |
+| liste des longs de chaque ligne de texte | 11,78 | - | écarté : plus de mémoire à lire que les caractères |
+| ROUTE_ECART : ne pas comparer les blocs de route de même couleur dans l'écran visé | 11,73 | - | écarté : 11 % de blocs en moins, tenir les comptes coûte plus |
+| C2PUNI : planches toutes prêtes pour les blocs d'une seule couleur | 11,33 | - | écarté : trop peu de blocs changés sont unis |
+| sprites et décor compilés par GCC 13 au lieu de 4.6.4 | -1,4 % (avec la route, [H] : 29,9 -> 29,2) | - | écarté : un second compilateur pour si peu |
+
+- Exactitude : 0 image différente, 4 x 1500, 15 étapes, menu, pause, et dans chaque réglage d'outrun.ini, en VGA et en
+  RGB (`reglages.sh`). `road_hres=1` n'a plus d'effet : la route par morceaux unis est complète et coûte moins.
+- RGB (écran 16 bits) : 40,2 -> 31,3 ms par image [H], grâce aux sprites gardés, au ciel fixe et au son sur DSP.
+- GCC 4.6.4 et 13 se mélangent si le second est lancé avec `-D_GLIBCXX_USE_CXX11_ABI=0` (taille de std::string).

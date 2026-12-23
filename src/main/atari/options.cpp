@@ -165,6 +165,9 @@ void atari_load_options(const char* filename)
         else if (!strcmp(key, "vsync"))        set_int(&atari_opt.vsync,        val, 0, 2);
         else if (!strcmp(key, "vsync_lat"))    set_int(&atari_opt.vsync_lat,    val, 0, 3);
         else if (!strcmp(key, "stpump"))       set_int(&atari_opt.stpump,       val, 0, 16);
+#ifdef FAISCEAU
+        else if (!strcmp(key, "beam"))         set_int(&atari_opt.beam,         val, 0, 1);
+#endif
         else if (!strcmp(key, "vrate"))
         {
             int v = atoi(val);

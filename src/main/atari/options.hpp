@@ -82,6 +82,10 @@
       vrate     0   pictures per second when vsync is on: 0 = AUTO (chosen from the measured
                     cost of each picture, with hysteresis), or 60, 30, 20, 15 fixed. The game
                     speed never changes (one logic step per two VBLs at 60 Hz).
+      beam      0   68060 build, 256-colour VGA screen, at 60 pictures/s only: 1 = the picture is
+                    written into the screen on display, behind the beam (atari/vsync.hpp), one
+                    VBL less delay and fewer writes. 0 = always a hidden screen (default: never
+                    seen on real hardware yet, a mistake would show as tearing).
       stpump    0   with vsync on a 68040/68060: screen writes of a picture spread over the next
                     picture's drawing, N longs at a time (1..16), to hide the ST-RAM bus behind
                     the computation (atari/stpump.hpp). 0 = off. Real hardware only can show a gain.
@@ -129,6 +133,9 @@ struct AtariOptions
     char rompath[64];                     // "" = default roms\ ; "." = the program's folder
     int vrate;                            // pictures/s with vsync: 0 = AUTO (default), 60, 30, 20, 15
     int stpump;                           // ST write pump (atari/stpump.hpp): longs per call, 0 = off
+#ifdef FAISCEAU
+    int beam;                             // 1: at 60 pictures/s, write behind the beam (atari/vsync.hpp)
+#endif
 };
 
 // Joystick sources the joy_* options can name.

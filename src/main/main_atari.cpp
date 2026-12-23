@@ -885,7 +885,7 @@ static void main_loop_vsync()
 #ifdef FAISCEAU_TOUT                        // test aid: at any rate, not only 60/s
                 const bool may = true;
 #else
-                const bool may = n == 1;
+                const bool may = n == 1 && atari_opt.beam;
 #endif
                 static int good = 0, wanted = 60;
                 static uint32_t missed = 0;

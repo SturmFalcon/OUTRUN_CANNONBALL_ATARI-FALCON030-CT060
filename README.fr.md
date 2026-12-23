@@ -212,7 +212,8 @@ Chaque option est décrite dans [`outrun.ini.example`](outrun.ini.example) (en a
 | `shadow_min_z` | 0..0x1ff | 0 | Avec les ombres, n'en dessine que pour les objets proches |
 | `scenery` | 0 / 1 | 1 | 0 = ni arbres, ni panneaux, ni bâtiments (les feux de départ et les panneaux de checkpoint restent). **De loin le plus gros gain** |
 | `vscale` | 50..100 | 100 | % des 224 lignes calculées (67 donne +17 %, 50 donne +26 %) |
-| `road_hres` | 0 / 1 | 0 | Route calculée en demi-résolution horizontale (+5 %) |
+| `road_hres` | 0 / 1 | 0 | Route calculée en demi-résolution horizontale (+5 %) ; sans effet dans `CB060.TOS`, où la route est toujours complète |
+| `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, à 60 images/s seulement : l'image est écrite dans l'écran affiché, derrière le faisceau (un peu plus rapide). Jamais essayé sur une vraie machine : revenir à 0 si l'image se déchire |
 | `cadence` | 0..4 | 0 | Pas de jeu entre deux images : 0 = auto, 1 = 30 i/s, 2 = 15, 3 = 10, 4 = 7,5 |
 | `fps` | 0, 10..30 | 0 | Nombre d'images par seconde fixe entre les deux (par ex. 25 ou 20), remplace `cadence` ; le jeu ralentit si la machine ne peut pas en dessiner autant |
 | `sound` | 0 / 1 / 2 | 2 | 0 = muet, 1 = son toujours calculé, 2 = son calculé seulement s'il reste du temps CPU |
@@ -313,6 +314,9 @@ CPU=68030 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB030.TOS bas
 
 # Falcon + 68060 -> CB060.TOS
 CPU=68060 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB060.TOS bash ./build_atari.sh
+
+# La même, avec l'affichage et le son d'avant le 23/12/2026
+CLASSIQUE=1 CPU=68060 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB060.TOS bash ./build_atari.sh
 
 # Les deux binaires de release d'un coup
 # (adapter d'abord le chemin "cd /cygdrive/c/claude/cannonball" dans le script)

@@ -7,6 +7,15 @@ CPU=${CPU:-68000}
 OUT=${OUT:-OUTRUN.TOS}   # 8.3-safe default (6+3 chars) - override with OUT=... for other names, keep them 8.3 too
 EXTRA=${EXTRA:-}
 OPT=${OPT:--O2}
+# The 68060 Falcon build uses the 256-colour screen, the kept sprites, the DSP sound...
+# (tools/ct60/modele060/LISEZMOI.md). CLASSIQUE=1 builds the version before them.
+if [ "$CPU" = 68060 ] && [ -z "$CLASSIQUE" ]; then
+  case "$EXTRA" in *PLATFORM_FALCON*)
+    for d in SNDNATIVE SNDDSP SNDPAIR SPR_RECIP CIELFIXE ECR256 SPRCACHE OCTETS ROUTEPLATS TEXTE_GARDE C2PXOR PENS_MOVE ECRANS6 FAISCEAU; do
+      EXTRA="$EXTRA -D$d"
+    done ;;
+  esac
+fi
 CXXFLAGS="-Wall $OPT -mcpu=$CPU $EXTRA -fomit-frame-pointer -std=gnu++0x -Isrc/main -DPLATFORM_ATARI"
 OBJS=""
 FAIL=0

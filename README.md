@@ -206,7 +206,8 @@ Each option is described in [`outrun.ini.example`](outrun.ini.example).
 | `shadow_min_z` | 0..0x1ff | 0 | With shadows on, only draw them for nearby objects |
 | `scenery` | 0 / 1 | 1 | 0 = no trees, signs or buildings (the start lights and checkpoint signs stay). **By far the biggest speed-up** |
 | `vscale` | 50..100 | 100 | % of the 224 lines that are computed (67 gives +17 %, 50 gives +26 %) |
-| `road_hres` | 0 / 1 | 0 | Road computed at half horizontal resolution (+5 %) |
+| `road_hres` | 0 / 1 | 0 | Road computed at half horizontal resolution (+5 %); no effect in `CB060.TOS`, where the road is always complete |
+| `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, at 60 pictures/s only: the picture is written into the screen on display, behind the beam (a little faster). Never tried on a real machine: back to 0 if the picture tears |
 | `cadence` | 0..4 | 0 | Game steps between two frames: 0 = auto, 1 = 30 fps, 2 = 15, 3 = 10, 4 = 7.5 |
 | `fps` | 0, 10..30 | 0 | Steady picture rate in between (e.g. 25 or 20), replaces `cadence`; the game slows down if the machine cannot draw that many |
 | `sound` | 0 / 1 / 2 | 2 | 0 = silent, 1 = sound always synthesised, 2 = sound only when CPU time is left |
@@ -306,6 +307,9 @@ CPU=68030 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB030.TOS bas
 
 # Falcon + 68060 -> CB060.TOS
 CPU=68060 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB060.TOS bash ./build_atari.sh
+
+# The same, with the display and the sound from before 2026-12-23
+CLASSIQUE=1 CPU=68060 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB060.TOS bash ./build_atari.sh
 
 # Both release binaries at once
 # (first adjust the "cd /cygdrive/c/claude/cannonball" path in the script)

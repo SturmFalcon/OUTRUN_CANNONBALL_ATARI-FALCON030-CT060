@@ -68,6 +68,9 @@ CPU=68030 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB030.TOS bas
 
 # Falcon with a 68060 accelerator
 CPU=68060 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB060.TOS bash ./build_atari.sh
+
+# Before the 2026-12-23 display and sound
+CLASSIQUE=1 CPU=68060 EXTRA="-msoft-float -DPLATFORM_FALCON" LINKCPU=68000 OUT=CB060.TOS bash ./build_atari.sh
 ```
 
 `LINKCPU=68000` is deliberate: the toolchain's 68020-60 C library assumes an
