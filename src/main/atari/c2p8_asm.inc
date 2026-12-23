@@ -213,6 +213,20 @@ b8_conv:
 	swap	%d1
 	swap	%d3
 	MERGE2	%d0,%d1,%d2,%d3,2,%d7
+#ifdef C2PAHEAD
+| [-DC2PAHEAD] A longword that is not in the cache has to wait until the ST-RAM has taken all that is
+| written to it. So the next groups are brought in before writing: they are compared and turned meanwhile.
+	tst.b	(%a0)
+	tst.b	(%a3)
+#if C2PAHEAD > 1
+	tst.b	16(%a0)
+	tst.b	16(%a3)
+#endif
+#if C2PAHEAD > 2
+	tst.b	32(%a0)
+	tst.b	32(%a3)
+#endif
+#endif
 	move.l	%a5,%d4
 #ifdef C2PLONG						| always whole longs
 	.irp	r,%d0,%d1,%d2,%d3
