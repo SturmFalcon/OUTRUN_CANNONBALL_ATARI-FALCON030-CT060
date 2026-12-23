@@ -8,6 +8,7 @@ struct Tile8
 {
     uint32_t key;                       // code << 8 | palette; 0 = empty slot (tile 0 is never drawn)
     uint32_t ver;
+    uint8_t  solid;                     // no hole at all
     uint8_t  full[8];                   // per row: 0 nothing to draw, 1 with holes, 2 opaque
     uint8_t  px[64], mask[64];          // mask: 0xFF where the background shows through
 };
@@ -19,15 +20,12 @@ void octets_tiles_changed()
     if (tile8_tab) for (int i = 0; i < TILE8_SLOTS; i++) tile8_tab[i].key = 0;
 }
 
-static const Tile8* tile8_get(const uint32_t* tiles, uint32_t code, uint32_t colour)
+static void __attribute__((noinline)) tile8_make(Tile8* t, const uint32_t* tiles, uint32_t code, uint32_t colour)
 {
-    if (!tile8_tab) tile8_tab = (Tile8*)calloc(TILE8_SLOTS, sizeof(Tile8));
-    const uint32_t key = code << 8 | colour;
-    Tile8* t = &tile8_tab[(code ^ (colour * 0x2C5)) & (TILE8_SLOTS - 1)];
-    if (t->key == key && t->ver == g_pal_ver[colour]) return t;
-    t->key = key;
+    t->key = code << 8 | colour;
     uint8_t* p = t->px;
     uint8_t* m = t->mask;
+    t->solid = 1;
     for (int r = 0; r < 8; r++)
     {
         uint32_t w = tiles[(code << 3) + r];
@@ -40,10 +38,23 @@ static const Tile8* tile8_get(const uint32_t* tiles, uint32_t code, uint32_t col
             *m++ = v ? 0 : 0xff;
         }
         t->full[r] = n == 0 ? 0 : n == 8 ? 2 : 1;
+        if (n < 8) t->solid = 0;
     }
     t->ver = g_pal_ver[colour];         // after PEN(), which may have taken pens back
+}
+
+static inline const Tile8* tile8_get(const uint32_t* tiles, uint32_t code, uint32_t colour)
+{
+    Tile8* t = &tile8_tab[(code ^ (colour * 0x2C5)) & (TILE8_SLOTS - 1)];
+    if (t->key != (code << 8 | colour) || t->ver != g_pal_ver[colour]) tile8_make(t, tiles, code, colour);
     return t;
 }
+static inline bool tile8_ready()
+{
+    return tile8_tab || (tile8_tab = (Tile8*)calloc(TILE8_SLOTS, sizeof(Tile8)));
+}
+// gcc must not turn the tests with this mask into bit field instructions, 7 cycles each on a 68060.
+static inline uint32_t plain(uint32_t v) { __asm__ ("" : "+d" (v)); return v; }
 
 // The rows of `rows` (bit 0 = the top one).
 static inline void tile8_draw(uint8_t* d, const Tile8* t, uint32_t rows)
@@ -51,6 +62,16 @@ static inline void tile8_draw(uint8_t* d, const Tile8* t, uint32_t rows)
     const long8* p = (const long8*)t->px;
     const long8* m = (const long8*)t->mask;
     const uint8_t* f = t->full;
+    if (t->solid && rows == 0xff)
+    {
+        for (int r = 0; r < 4; r++, p += 4, d += 2 * S16_WIDTH)
+        {
+            long8* l = (long8*)d;
+            l[0] = p[0]; l[1] = p[1];
+            l[S16_WIDTH / 4] = p[2]; l[S16_WIDTH / 4 + 1] = p[3];
+        }
+        return;
+    }
     for (; rows; rows >>= 1, p += 2, m += 2, f++, d += S16_WIDTH)
     {
         if (!(rows & 1) || !*f) continue;
@@ -121,11 +142,13 @@ void hwtiles::layer8_line(const Layer8& l, uint8_t* buf, int y)
     const bool inside = y >= 0 && y <= S16_HEIGHT - 8;
     const uint32_t rows = inside ? g_tile_mask8[y] : 0;
     uint8_t* line = buf + y * S16_WIDTH;
+    const uint32_t b0 = bank12[0] & (NUM_TILES - 1), b1 = bank12[1] & (NUM_TILES - 1);
+    const uint32_t low = plain(0xfff & (NUM_TILES - 1)), high = plain(0x1000);
     for (int k = 0; k < l.nvis; k++)
     {
         const uint32_t Data = *(const u16_alias*)(half[l.vis[k].right] + l.vis[k].off);
-        if (Data & 0x8000) continue;
-        const uint32_t Code = (bank12[(Data >> 12) & 1] | (Data & 0xfff)) & (NUM_TILES - 1);
+        if ((int16_t)Data < 0) continue;
+        const uint32_t Code = (Data & low) | (Data & high ? b1 : b0);
         if (Code == 0) continue;
         const Tile8* t = tile8_get(tiles, Code, (Data >> 6) & 0x7f);
         const int16_t x = l.vis[k].x;
@@ -138,6 +161,7 @@ void hwtiles::layer8_line(const Layer8& l, uint8_t* buf, int y)
 // all three before the next ones, while they are in the data cache.
 void hwtiles::background8(uint8_t* buf, const int16_t* col)
 {
+    if (!tile8_ready()) return;
     Layer8 back, front;
     layer8_start(back, 1);
     layer8_start(front, 0);
@@ -154,21 +178,47 @@ void hwtiles::background8(uint8_t* buf, const int16_t* col)
 
 void hwtiles::text_layer8(uint8_t* buf, int priority_draw)
 {
+    if (!tile8_ready()) return;
     if (g_text_scroll_top >= 0)
         for (int y = 0; y < 232; y++)
             g_scroll_rows[y] = (y >= 8 * g_text_scroll_top && y < 8 * g_text_scroll_bot) ? g_row_draw[y] : 0;
+    // The text hardly ever changes: which characters of a line are to be drawn is kept with a copy
+    // of the line.
+    struct Line { uint32_t text[20]; uint32_t cells; int n; uint8_t at[40]; };
+    static Line kept[28];
+    static int kept_bank = -1, kept_priority = -1;
+    if (kept_bank != tile_banks[0] || kept_priority != priority_draw)
+    {
+        kept_bank = tile_banks[0]; kept_priority = priority_draw;
+        for (int my = 0; my < 28; my++) { kept[my].text[0] = ~*(const long8*)(text_ram + (uint32_t)my * 128 + 2 * 24); }
+    }
     for (int my = 0; my < 28; my++)
     {
         const int y = 8 * my;
         const u16_alias* p = (const u16_alias*)(text_ram + (uint32_t)my * 128 + 2 * 24);
-        uint32_t cells = 0;             // 16-pixel columns this row of characters touches
-        for (int x = 0; x < S16_WIDTH; x += 8)
+        Line& l = kept[my];
+        const long8* now = (const long8*)p;
+        int same = 0;
+        while (same < 20 && now[same] == l.text[same]) same++;
+        if (same < 20)
         {
-            const uint32_t d = *p++;
-            if ((int)(d >> 15) != priority_draw) continue;
+            l.cells = 0;                // 16-pixel columns this row of characters touches
+            l.n = 0;
+            for (int k = 0; k < 20; k++) l.text[k] = now[k];
+            for (int k = 0; k < 40; k++)
+            {
+                const uint32_t d = p[k];
+                if ((int)(d >> 15) != priority_draw || (((d & 0x1ff) + tile_banks[0] * 0x1000) & (NUM_TILES - 1)) == 0) continue;
+                l.at[l.n++] = (uint8_t)k;
+                l.cells |= 1u << (k >> 1);
+            }
+        }
+        const uint32_t cells = l.cells;
+        for (int k = 0; k < l.n; k++)
+        {
+            const int x = 8 * l.at[k];
+            const uint32_t d = p[l.at[k]];
             const uint32_t Code = ((d & 0x1ff) + tile_banks[0] * 0x1000) & (NUM_TILES - 1);
-            if (Code == 0) continue;
-            cells |= 1u << (x >> 4);
             const Tile8* t = tile8_get(tiles, Code, (d >> 9) & 7);
             const bool scrolled = my >= g_text_scroll_top && my <= g_text_scroll_bot && g_text_scroll_top >= 0;
             if (g_text_dx[my] || scrolled)
