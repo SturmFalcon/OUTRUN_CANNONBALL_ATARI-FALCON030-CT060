@@ -140,6 +140,9 @@ public:
     void set_shadow_intensity(float f);
     bool supports_window() { return false; }
     bool supports_vsync()  { return true; }  // VBL-synced swap; see atari/timer.cpp
+#ifdef BANDEPAL
+    int free_buffer();                       // a screen neither shown nor about to be
+#endif
 
 private:
 #ifdef PLATFORM_FALCON

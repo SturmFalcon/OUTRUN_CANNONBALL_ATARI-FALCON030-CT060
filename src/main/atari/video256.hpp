@@ -28,6 +28,13 @@ void e256_row8(const uint8_t* px, int row, uint32_t cols);      // the same with
 uint16_t e256_rgb(uint8_t pen);
 bool e256_check8(const uint8_t* px, int row, const uint8_t* screen);
 #endif
+#ifdef BANDEPAL
+// [-DBANDEPAL] The stripes of the road by the colours, see octets.inc.
+extern int  g_e256_side;                                        // which of its two colours a pen shows in the picture being drawn
+int  e256_side_for(const uint8_t* stripe);                      // chooses it: stripe[row] = 0, 1 or 2 (no road)
+int  e256_target();                                             // video_falcon.cpp: the screen that will receive the picture
+void e256_shown(int side);                                      // from the VBL routine: a screen drawn that way appears
+#endif
 void e256_end();                                                // ... last
 
 void e256_idle();           // while the game waits: sorts the colours out ahead of need

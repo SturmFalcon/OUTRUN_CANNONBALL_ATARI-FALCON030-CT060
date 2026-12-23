@@ -13,6 +13,9 @@ uint32_t g_present_vbl = 0;
 void (*g_vsync_idle)() = 0;
 static volatile uint32_t pend_base = 0, pend_target = 0;
 static volatile bool pend = false;
+#ifdef BANDEPAL
+static volatile int pend_side = 0;
+#endif
 static void (**g_slot)() = 0;
 
 // Called by TOS at every VBL (registers saved by TOS). The new base is written to the Videl.
@@ -28,6 +31,9 @@ static void vsync_vbl()
         *(volatile uint8_t*)0xFFFF8201L = (uint8_t)(b >> 16);
         *(volatile uint8_t*)0xFFFF8203L = (uint8_t)(b >> 8);
         *(volatile uint8_t*)0xFFFF820DL = (uint8_t)b;
+#ifdef BANDEPAL
+        if (g_e256) e256_shown(pend_side);
+#endif
         // screenpt ($45E) must NOT receive our buffers: TOS then treats the buffer as its own
         // screen (measured [H]: 44 % of the pictures had wrong pixels, ROWCHECK, with every
         // picture right once it was left alone). It is cleared instead, so that no older
@@ -88,6 +94,9 @@ void vsync_queue(const void* base, uint32_t target, void (*idle)())
     while (pend) { if (idle) idle(); }
     pend_base = (uint32_t)base;
     pend_target = target;
+#ifdef BANDEPAL
+    pend_side = g_e256_side;
+#endif
     pend = true;
 }
 

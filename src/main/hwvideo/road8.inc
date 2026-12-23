@@ -164,6 +164,24 @@ void HWRoad::foreground8(uint8_t* pixels)
     Pens* cur = 0;
 #endif
 
+#ifdef BANDEPAL
+    // The stripe of every row; then which set of pens stands for which stripe in this picture.
+    uint8_t stripe[S16_HEIGHT];
+    for (int y = 0; y < S16_HEIGHT; y++)
+    {
+        const uint32_t d = roadram[(control == 3 ? 0x100 : 0) + y];
+        const uint32_t i = (road_control & 4) ? (control == 3 ? 0x100u : 0) + y : (d & 0x1ff);
+        stripe[y] = (d & 0x800) || !g_row_draw[y] ? 2 : roadram[0x600 + i] & 1;
+    }
+    const uint32_t side = e256_side_for(stripe);
+    #define ROAD_PEN(e) PEN((e) ^ side)
+    // Of the sixteen ground colours only 14 and 15 take turns.
+    #define GROUND_PEN(e) PEN((((e) & 0xe) == 0xe) ? (e) ^ side : (e))
+#else
+    #define ROAD_PEN PEN
+    #define GROUND_PEN PEN
+#endif
+
     for (int y = 0; y < S16_HEIGHT; y++)
     {
         if (!g_row_draw[y]) continue;
@@ -195,19 +213,19 @@ void HWRoad::foreground8(uint8_t* pixels)
         {
             if (control != 3)
             {
-                c0[0] = PEN(color_offset1 ^ 0x00 ^ ((col0 >> 0) & 1));
-                c0[1] = PEN(color_offset1 ^ 0x02 ^ ((col0 >> 1) & 1));
-                c0[2] = PEN(color_offset1 ^ 0x04 ^ ((col0 >> 2) & 1));
-                c0[3] = (data0 & 0x200) ? c0[0] : PEN(color_offset2 ^ 0x00 ^ ((col0 >> 8) & 0xf));
-                c0[7] = PEN(color_offset1 ^ 0x06 ^ ((col0 >> 3) & 1));
+                c0[0] = ROAD_PEN(color_offset1 ^ 0x00 ^ ((col0 >> 0) & 1));
+                c0[1] = ROAD_PEN(color_offset1 ^ 0x02 ^ ((col0 >> 1) & 1));
+                c0[2] = ROAD_PEN(color_offset1 ^ 0x04 ^ ((col0 >> 2) & 1));
+                c0[3] = (data0 & 0x200) ? c0[0] : GROUND_PEN(color_offset2 ^ 0x00 ^ ((col0 >> 8) & 0xf));
+                c0[7] = ROAD_PEN(color_offset1 ^ 0x06 ^ ((col0 >> 3) & 1));
             }
             if (control != 0)
             {
-                c1[0] = PEN(color_offset1 ^ 0x08 ^ ((col1 >> 4) & 1));
-                c1[1] = PEN(color_offset1 ^ 0x0a ^ ((col1 >> 5) & 1));
-                c1[2] = PEN(color_offset1 ^ 0x0c ^ ((col1 >> 6) & 1));
-                c1[3] = (data1 & 0x200) ? c1[0] : PEN(color_offset2 ^ 0x10 ^ ((col1 >> 8) & 0xf));
-                c1[7] = PEN(color_offset1 ^ 0x0e ^ ((col1 >> 7) & 1));
+                c1[0] = ROAD_PEN(color_offset1 ^ 0x08 ^ ((col1 >> 4) & 1));
+                c1[1] = ROAD_PEN(color_offset1 ^ 0x0a ^ ((col1 >> 5) & 1));
+                c1[2] = ROAD_PEN(color_offset1 ^ 0x0c ^ ((col1 >> 6) & 1));
+                c1[3] = (data1 & 0x200) ? c1[0] : GROUND_PEN(color_offset2 ^ 0x10 ^ ((col1 >> 8) & 0xf));
+                c1[7] = ROAD_PEN(color_offset1 ^ 0x0e ^ ((col1 >> 7) & 1));
             }
             if (control == 1 || control == 2)
                 for (int i = 0; i < 5; i++)

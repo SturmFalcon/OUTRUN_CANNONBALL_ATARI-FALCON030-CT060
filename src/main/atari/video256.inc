@@ -58,6 +58,29 @@ static uint8_t rev[256];
 static uint32_t load_col[256];
 static uint8_t  load_pen[256];
 static volatile uint8_t load_w = 0, load_r = 0;
+#ifdef BANDEPAL
+static uint32_t pair_col[2][256];               // Videl colours of the pens that have two
+static volatile bool pen_pair[256];
+static volatile int  side_on = 0;               // side of the screen on display
+int g_e256_side = 0;
+
+static inline void videl_colour(int p, uint32_t v)
+{
+#ifndef E256_SIM
+    ((volatile uint32_t*)0xFFFF9800L)[p] = v;
+#else
+    extern uint32_t g_sim_pal[256];
+    g_sim_pal[p] = v;
+#endif
+}
+
+void e256_shown(int side)
+{
+    if (side == side_on) return;
+    side_on = side;
+    for (int p = 0; p < 256; p++) if (pen_pair[p]) videl_colour(rev[p], pair_col[side][p]);
+}
+#endif
 
 void e256_vbl()
 {
@@ -75,11 +98,16 @@ void e256_vbl()
     load_r = r;
 }
 
+static uint32_t videl_rgb(uint16_t c)
+{
+    const uint32_t r = (c >> 11) << 3, g = ((c >> 5) & 0x3f) << 2, b = (c & 0x1f) << 3;
+    return (r << 24) | (g << 16) | b;
+}
+
 static void load(int p, uint16_t c)
 {
     if ((uint8_t)(load_w + 1) == load_r) e256_vbl();   // full (never seen): now, dashes or not
-    const uint32_t r = (c >> 11) << 3, g = ((c >> 5) & 0x3f) << 2, b = (c & 0x1f) << 3;
-    load_col[load_w] = (r << 24) | (g << 16) | b;
+    load_col[load_w] = videl_rgb(c);
     load_pen[load_w] = rev[p];
     load_w = (uint8_t)(load_w + 1);
 }

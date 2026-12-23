@@ -17,12 +17,42 @@ static uint8_t*  pen_shaded = 0;                // ... and among the shaded ones
 static uint16_t* shade_rgb = 0;                 // colour -> the same in the shade
 static bool      pen_is_shade[256];
 static uint16_t  pen_entry[256];                // the index it was given for
+#ifdef BANDEPAL
+// [-DBANDEPAL] The road is made of stripes in two sets of colours that take turns as it goes by. At
+// speed, two rows out of three have changed stripe since the screen being redrawn was last drawn,
+// and every such row had to be written again from one side to the other. But then nearly all of
+// them have changed together: exchanging the two sets of colours in the Videl does the same for nothing.
+// A road pen has two colours, the one it shows in a screen of side 0 and the one of side 1
+// (pen_rgb, pen_alt); index e is drawn with the pen of e in a picture of side 0, of e ^ 1 in a
+// picture of side 1. The colours are exchanged by the VBL routine, with the screen (e256_shown()).
+static uint16_t  pen_alt[256];
+static bool      pen_left[256];                 // its colours have moved to a better pen
+
+static inline bool striped(uint32_t e) { return (e & ~0xfu) == 0x400 || (e & ~0x11u) == 0x42e; }
+
+static uint8_t pair_find(uint16_t c, uint16_t a, bool shade)
+{
+    for (int p = 1; p < 255; p++)
+        if (pen_used[p] && pen_pair[p] && !pen_left[p] && pen_rgb[p] == c && pen_alt[p] == a && pen_is_shade[p] == shade) return (uint8_t)p;
+    return 255;
+}
+
+static void pair_load(int p)
+{
+    pair_col[0][p] = videl_rgb(pen_rgb[p]);
+    pair_col[1][p] = videl_rgb(pen_alt[p]);
+    pen_pair[p] = true;
+}
+#endif
 
 static struct Buf
 {
     uint8_t*  sh;                               // the pens it shows, NO_PEN = unknown
     uint8_t*  planes;                           // the screen itself, copied in fast RAM
     uint32_t  dirty[S16_HEIGHT];                // columns changed since it was last drawn
+#ifdef BANDEPAL
+    uint8_t   stripe[S16_HEIGHT];               // rows: the set of pens the road has, 2 = no road
+#endif
 } buf[3];
 static Buf* cur = 0;
 
@@ -68,6 +98,9 @@ static void collect()
         if (!freed[p]) continue;
         pen_used[p] = false;
         pens--;
+#ifdef BANDEPAL
+        if (pen_pair[p]) { pen_pair[p] = false; g_dark[p] = NONE; continue; }
+#endif
         uint8_t* const t = pen_is_shade[p] ? pen_shaded : pen_lit;
         if (t[pen_rgb[p]] == p) t[pen_rgb[p]] = NONE;       // (it may have moved to another pen)
         g_dark[p] = NONE;
@@ -101,7 +134,11 @@ static int free_pen(int want)
     return best;
 }
 
+#ifdef BANDEPAL
+static uint8_t new_pen(uint16_t c, bool shade, uint32_t e, uint16_t alt)       // alt: its colour on the other side
+#else
 static uint8_t new_pen(uint16_t c, bool shade, uint32_t e)     // e: the index it is for
+#endif
 {
     int p = NONE;
     for (int turn = 0; turn < 2 && p == NONE; turn++)
@@ -128,8 +165,13 @@ static uint8_t new_pen(uint16_t c, bool shade, uint32_t e)     // e: the index i
     pen_is_shade[p] = shade;
     pen_entry[p] = (uint16_t)e;
     g_pen_pic[p] = g_pen_now;
-    (shade ? pen_shaded : pen_lit)[c] = (uint8_t)p;
     g_dark[p] = shade ? (uint8_t)p : (uint8_t)NONE;
+#ifdef BANDEPAL
+    pen_alt[p] = alt;
+    pen_left[p] = false;
+    if (alt != c) { pair_load(p); load(p, side_on ? alt : c); return (uint8_t)p; }
+#endif
+    (shade ? pen_shaded : pen_lit)[c] = (uint8_t)p;
     load(p, c);
     return (uint8_t)p;
 }
@@ -150,9 +192,18 @@ static void move_pen(int p, int w)
     pen_is_shade[w] = shade;
     pen_entry[w] = pen_entry[p];
     g_pen_pic[w] = g_pen_now;
-    (shade ? pen_shaded : pen_lit)[c] = (uint8_t)w;
     g_dark[w] = shade ? (uint8_t)w : g_dark[p];
-    load(w, c);
+#ifdef BANDEPAL
+    pen_alt[w] = pen_alt[p];
+    pen_left[w] = false;
+    pen_left[p] = true;
+    if (pen_pair[p]) { pair_load(w); load(w, side_on ? pen_alt[p] : c); }
+    else
+#endif
+    {
+        (shade ? pen_shaded : pen_lit)[c] = (uint8_t)w;
+        load(w, c);
+    }
     if (shade) { for (int q = 0; q < 256; q++) if (g_dark[q] == p) g_dark[q] = NONE; }
     for (int e = 0; e < E256_ENTRIES; e++)
         if (g_pen[e] == p)
@@ -172,6 +223,10 @@ static bool move_one()
     for (int p = 1; p < NONE; p++)
     {
         if (!pen_used[p] || g_pen_now - g_pen_pic[p] > 2) continue;
+#ifdef BANDEPAL
+        if (pen_pair[p]) { if (pen_left[p]) continue; }
+        else
+#endif
         if ((pen_is_shade[p] ? pen_shaded : pen_lit)[pen_rgb[p]] != p) continue;    // already moving out
         const int w = pen_wish[pen_entry[p]];
         if (!w || w == p || pen_used[w]) continue;
@@ -195,16 +250,28 @@ void e256_idle()
 uint8_t e256_need(uint32_t e)
 {
     const uint16_t c = colour(e);
+#ifdef BANDEPAL
+    const uint16_t a = striped(e) ? colour(e ^ 1) : c;
+    uint8_t p = a != c ? pair_find(c, a, false) : pen_lit[c];
+    if (p == NONE) p = new_pen(c, false, e < 0x1000 ? e : 0, a);
+#else
     uint8_t p = pen_lit[c];
     if (p == NONE) p = new_pen(c, false, e < 0x1000 ? e : 0);
+#endif
     return g_pen[e] = p;
 }
 
 uint8_t e256_shade(uint8_t p)
 {
     const uint16_t c = shade_rgb[pen_rgb[p]];
+#ifdef BANDEPAL
+    const uint16_t a = pen_pair[p] ? shade_rgb[pen_alt[p]] : c;
+    uint8_t q = a != c ? pair_find(c, a, true) : pen_shaded[c];
+    if (q == NONE) q = new_pen(c, true, (pen_entry[p] & 0xfff) | 0x1000, a);
+#else
     uint8_t q = pen_shaded[c];
     if (q == NONE) q = new_pen(c, true, (pen_entry[p] & 0xfff) | 0x1000);
+#endif
     return g_dark[p] = q;
 }
 
@@ -213,11 +280,18 @@ void e256_shade_of(uint16_t c, uint16_t shaded)
     if (!pen_lit || shade_rgb[c] == shaded) return;
     shade_rgb[c] = shaded;
     if (pen_lit[c] != NONE) g_dark[pen_lit[c]] = NONE;
+#ifdef BANDEPAL
+    for (int p = 1; p < NONE; p++)
+        if (pen_pair[p] && !pen_is_shade[p] && (pen_rgb[p] == c || pen_alt[p] == c)) g_dark[p] = NONE;
+#endif
 }
 
 void e256_colour(uint32_t e, uint16_t c)
 {
     if (!pen_lit || e >= 0x1000) return;
+#ifdef BANDEPAL
+    if (striped(e)) { g_pen[e] = g_pen[e ^ 1] = NONE; g_pal_ver[e >> 3]++; return; }   // e256_need() again
+#endif
     const uint8_t old = g_pen[e];
     if (old == NONE) return;
     g_pen[e] = pen_lit[c];
@@ -279,7 +353,22 @@ void e256_row8(const uint8_t* px, int row, uint32_t cols)
 
 void e256_end() { drawing = false; }
 
+#ifdef BANDEPAL
+int e256_side_for(const uint8_t* stripe)
+{
+    uint8_t* const had = buf[e256_target()].stripe;
+    int n[2] = { 0, 0 };
+    for (int y = 0; y < S16_HEIGHT; y++)
+        if ((stripe[y] | had[y]) < 2) n[stripe[y] ^ had[y]]++;
+    extern bool g_vsync_on;                     // no exchange without our VBL routine
+    const int side = !g_vsync_on ? 0 : n[0] == n[1] ? g_e256_side : n[1] > n[0];
+    for (int y = 0; y < S16_HEIGHT; y++) had[y] = stripe[y] < 2 ? (uint8_t)(stripe[y] ^ side) : 2;
+    return g_e256_side = side;
+}
+uint16_t e256_rgb(uint8_t p) { return g_e256_side && pen_pair[p] ? pen_alt[p] : pen_rgb[p]; }
+#else
 uint16_t e256_rgb(uint8_t p) { return pen_rgb[p]; }
+#endif
 
 bool e256_check8(const uint8_t* px, int row, const uint8_t* screen)
 {
@@ -313,6 +402,9 @@ static bool tables_init()
     for (int i = 0; i < 3; i++)
     {
         if (!buf[i].sh || !buf[i].planes) return false;
+#ifdef BANDEPAL
+        std::memset(buf[i].stripe, 2, sizeof(buf[i].stripe));
+#endif
         e256_forget(i);
     }
     std::memset(m, NONE, 65536 * 2);

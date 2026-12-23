@@ -661,6 +661,9 @@ void Render::flip_screen_base()
     }
 #ifdef ECR256
     if (g_e256) e256_vbl();     // no VBL routine in this mode
+#ifdef BANDEPAL
+    if (g_e256) e256_shown(g_e256_side);        // always 0 then
+#endif
 #endif
     VsetScreen(-1L, (long)screen_buffer[back_buffer], (short)-1, (short)-1);
 }
@@ -675,6 +678,23 @@ static void narrow8(uint8_t* d, const uint16_t* s)
     for (int x = 0; x < S16_WIDTH; x++) d[x] = s[x] < 256 ? (uint8_t)s[x] : PEN(s[x]);
 }
 #endif
+#ifdef BANDEPAL
+static int next_buffer = -1;            // chosen when the road is drawn, or else when the picture goes to the screen
+static Render* renderer = 0;
+int Render::free_buffer()
+{
+    const uint8_t* shown = (const uint8_t*)Physbase();
+    int i = 0;
+    while (i < 2 && (screen_buffer[i] == shown || i == back_buffer)) i++;
+    return i;
+}
+int e256_target()
+{
+    if (next_buffer < 0) next_buffer = renderer ? renderer->free_buffer() : 0;
+    return next_buffer;
+}
+#endif
+
 static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int stride, int lines, const uint16_t* pal)
 {
     uint8_t* dst = screen + ((lines - S16_HEIGHT) / 2) * stride;
@@ -800,6 +820,12 @@ void Render::draw_frame(uint16_t* pixels)
     if (g_e256)
     {
         pal_dirty = false;
+#ifdef BANDEPAL
+        renderer = this;
+        if (next_buffer < 0) next_buffer = free_buffer();
+        draw_buffer = next_buffer;
+        next_buffer = -1;
+#endif
         draw_frame256(pixels, draw_buffer, screen_buffer[draw_buffer], fal_stride, fal_lines, rgb565);
         back_buffer = draw_buffer;
         return;
