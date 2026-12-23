@@ -38,6 +38,15 @@ static uint32_t gc_pic = 0;                     // picture of the last collectio
 
 static const uint8_t* sheet(int i) { return i < E256_SCREENS ? buf[i].sh : i == PICTURE ? g_px8 : g_fond8; }
 
+#ifdef ECRANS6
+// Only the last pictures can be on display, or waiting for it, or being drawn. The pens of an
+// older screen may change colour: nobody sees it, and it is compared pen for pen when used again.
+static uint32_t seq = 1000;                     // pictures sent to the screens
+static inline bool live(int i) { return i >= E256_SCREENS || seq - buf[i].drawn <= 3; }
+#else
+static inline bool live(int) { return true; }
+#endif
+
 static void scan(int i, int rows)
 {
     if (scan_sheet != i) { scan_sheet = i; scan_row = 0; std::memset(mark, 0, sizeof(mark)); }
@@ -62,12 +71,12 @@ static void scan(int i, int rows)
 static void collect()
 {
     bool freed[256];
-    for (int i = 0; i < SHEETS; i++) if (!known[i]) scan(i, S16_HEIGHT);
+    for (int i = 0; i < SHEETS; i++) if (live(i) && !known[i]) scan(i, S16_HEIGHT);
     known[PICTURE] = false;                     // may be in the middle of being drawn
     for (int p = 0; p < 256; p++)
     {
         freed[p] = pen_used[p] && p && p != NONE && g_pen_pic[p] != g_pen_now;
-        for (int i = 0; i < SHEETS; i++) if (shows[i][p]) freed[p] = false;
+        for (int i = 0; i < SHEETS; i++) if (live(i) && shows[i][p]) freed[p] = false;
         if (!freed[p]) continue;
         pen_used[p] = false;
         pens--;
@@ -191,7 +200,7 @@ void e256_idle()
     if (g_e256 && !drawing && move_one()) return;
 #endif
     if (!g_e256 || drawing || pens < PENS_GC || g_pen_now - gc_pic < 8) return;
-    for (int i = 0; i < SHEETS; i++) if (!known[i]) { scan(i, 8); return; }
+    for (int i = 0; i < SHEETS; i++) if (live(i) && !known[i]) { scan(i, 8); return; }
     collect();
 }
 
@@ -270,7 +279,6 @@ enum { LAG_MIN = 2, LAG_MAX = E256_SCREENS - 1 };
 static uint8_t past[8][S16_HEIGHT] __attribute__((aligned(4)));     // the stripes of the last pictures
 static int32_t lag_cost[LAG_MAX + 1];                               // x 8, smoothed
 static int     lag = LAG_MIN;
-static uint32_t seq = 1000;                                         // pictures sent to the screens
 
 static uint32_t stripes_changed(const uint8_t* now, const uint8_t* old)
 {
