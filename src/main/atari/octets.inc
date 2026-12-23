@@ -102,6 +102,26 @@ static void collect()
 
 static int free_pen(int want)
 {
+#ifdef DIRECT2
+    // The same choice, nearest first instead of all of them: a new scene asks for a hundred pens at once.
+    static uint8_t order[256];                  // the differences, from none to all four pairs
+    if (!order[1])
+        for (int d = 0, n = 0; d <= 4; d++)
+            for (int x = 0; x < 256; x++)
+                if (((x & 0xc0) != 0) + ((x & 0x30) != 0) + ((x & 0x0c) != 0) + ((x & 0x03) != 0) == d) order[n++] = (uint8_t)x;
+    static const short upto[5] = { 1, 13, 67, 175, 256 };       // how many with 0, 1 ... pairs that differ
+    for (int d = 0, k = 0; d <= 4; d++)
+    {
+        int low = NONE;                         // the lowest one, as below
+        for (; k < upto[d]; k++)
+        {
+            const int p = want ^ order[k];
+            if (!pen_used[p] && p && p < low) low = p;
+        }
+        if (low != NONE) return low;
+    }
+    return NONE;
+#endif
     int best = NONE, least = 99;
     for (int p = 1; p < NONE; p++)
     {

@@ -18,11 +18,51 @@ namespace sprcache8
     static bool      tried = false;
     uint32_t g_hit = 0, g_built = 0, g_direct = 0, g_flush = 0, g_peak = 0;     // statistics
 
+#ifdef DIRECT2
+    // [-DDIRECT2] What a row needs to know, from its first word on, in one long instead of three
+    // tables: first opaque pixel << 16 | last one, already cut at the end of the row. NO_END: no
+    // end mark. Negative: nothing to draw. One table for each way of reading.
+    enum { NO_END = 0xffff, WORDS = 0x100000 >> 2 };     // (hwsprites::SPRITES_LENGTH)
+    static uint32_t* edges[2] = { 0, 0 };
+
+    static void edges_build()
+    {
+        const uint32_t n = WORDS;
+        for (int w = 0; w < 2; w++)
+        {
+            uint32_t* e = (uint32_t*)std::malloc(n * 4);
+            if (!e) { std::free(edges[0]); edges[0] = 0; return; }
+            const uint16_t* endt = w ? spr_endb : spr_endf;
+            const int16_t* lead = w ? spr_leadb : spr_leadf;
+            const int16_t* last = w ? spr_lastb : spr_lastf;
+            for (uint32_t i = 0; i < n; i++)
+            {
+                const int32_t words = endt[i], f = lead[i];
+                int32_t l = last[i];
+                if (l >= words * 8) l = words * 8 - 1;
+                e[i] = words >= SPR_ENDCAP ? (uint32_t)NO_END : f < 0 ? 0xffffffffu : (uint32_t)f << 16 | (uint32_t)l;
+            }
+            edges[w] = e;
+        }
+    }
+
+    // The smallest k with k * hzoom >= f * 0x200, recip = 0x800000 / hzoom: no division.
+    static inline int32_t first_at(int32_t f, int32_t hzoom, uint32_t recip)
+    {
+        int32_t k = (int32_t)(((uint32_t)f * recip) >> 14);
+        while (k * hzoom < f * 0x200) k++;
+        return k;
+    }
+#endif
+
     static bool start()
     {
         if (tried) return pool != 0;
         tried = true;
         if (!spr_dec || !spr_leadf) return false;
+#ifdef DIRECT2
+        edges_build();
+#endif
 #ifndef SPRCACHE_MB
 #define SPRCACHE_MB 48
 #endif
@@ -361,13 +401,39 @@ namespace sprcache8
         int16_t t[16];
         pens_of(t, shadow);
         int32_t yacc = 0;
+#ifdef DIRECT2
+        const uint32_t* const edge = edges[1] ? edges[flip] + 0x10000 * bank : 0;
+        const uint32_t recip = 0x800000u / (uint32_t)hzoom;
+#endif
         for (int32_t y = top; height > 0; height--, y += ydelta)
         {
             if (y >= 0 && y < S16_HEIGHT && g_row_draw[y])
             {
-                const int32_t words = endt[addr], f = lead[addr];
-                int32_t l = last[addr];
                 int32_t k0 = 0, k1 = 0;
+#ifdef DIRECT2
+                int32_t words = 0;
+                if (edge)
+                {
+                    const uint32_t e = edge[addr];
+                    if (e == NO_END)
+                    {
+                        words = SPR_ENDCAP;
+                        k1 = xdelta > 0 ? x2 - xpos : xpos - x1 + 1;
+                    }
+                    else if ((int32_t)e >= 0)
+                    {
+                        k0 = first_at((int32_t)(e >> 16), hzoom, recip);
+                        k1 = first_at((int32_t)(e & 0xffff) + 1, hzoom, recip);
+                    }
+                }
+                else
+                {
+                words = endt[addr];
+                const int32_t f = lead[addr];
+#else
+                const int32_t words = endt[addr], f = lead[addr];
+#endif
+                int32_t l = last[addr];
                 if (words >= SPR_ENDCAP)                        // no end mark: up to the edge
                     k1 = xdelta > 0 ? x2 - xpos : xpos - x1 + 1;
                 else if (f >= 0)
@@ -376,6 +442,9 @@ namespace sprcache8
                     k0 = (f * 0x200 + hzoom - 1) / hzoom;
                     k1 = ((l + 1) * 0x200 + hzoom - 1) / hzoom;
                 }
+#ifdef DIRECT2
+                }
+#endif
                 // k0..k1-1 inside the window
                 if (xdelta > 0) { if (k0 < x1 - xpos) k0 = x1 - xpos; if (k1 > x2 - xpos) k1 = x2 - xpos; }
                 else            { if (k0 < xpos - (x2 - 1)) k0 = xpos - (x2 - 1); if (k1 > xpos - x1 + 1) k1 = xpos - x1 + 1; }
