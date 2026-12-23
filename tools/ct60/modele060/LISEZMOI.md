@@ -137,3 +137,26 @@ Rejeté [SIM] : bandes de 8 ou 16 lignes composées puis converties (13,13 et 13
 `essai/bandes8-rejete-2212`) ; raccourci pour 16 points de même couleur (12,77, aucun gain) ; lignes de route
 gardées toutes faites (55 % déjà vues, gain estimé sous 0,3 ms) ; numéros de couleurs réappris avec le coût des
 demi-écritures (12,68 à 12,76 contre 12,68).
+
+## Viser 60 images par seconde, 2026-12-23 01:40 (Paris)
+
+Même branche. À 60 images par seconde (`PAS=1`) il faut une image et un pas de jeu (1,36 ms) en moins de 16,7 ms.
+Moyennes des six scènes, ms par image, [SIM] (bloquant = chaque écriture en ST-RAM arrête le calcul) :
+
+| version | une image pour deux pas | bloquant | à 60 images/s |
+|---|---|---|---|
+| ROUTEPLATS | 13,89 | 14,41 | 14,25 |
+| + C2PXOR | 13,12 | 13,60 | 13,30 |
+| + texte gardé, lignes entières converties d'un coup | 12,95 | - | 13,12 |
+| + ombres par mots longs, sprites non préparés resserrés | 12,77 | - | - |
+| + tuiles : pas d'appel ni de test lent par tuile, tuile pleine d'un bloc | 12,41 | - | - |
+| + route : tables de couleurs gardées | 12,33 | 12,80 | 12,53 |
+
+- C2PXOR : l'écart entre les points nouveaux et ceux affichés donne exactement les plans à écrire ; la copie de
+  l'écran en Fast-RAM ne sert plus. Seul le plan changé d'une paire est écrit (C2PLONG : toujours la paire,
+  12,84 et 13,26 en bloquant). C2P2 et C2PMOT sont dépassés : ne plus les essayer.
+- 87 % des images des six scènes tiennent dans 16,7 ms avec leur pas de jeu à 60 images/s, 74 % avec 10 % de
+  marge ; ni le son ni les écarts du vrai CT60 ne sont comptés.
+- [H] coût total 29,9 ms (29,6 avant) : conversion +1,2, le reste -0,9. Hatari ne lance qu'une instruction à la
+  fois à 28 MHz et compte la mémoire presque gratuite, C2PXOR y perd. [HYPOTHÈSE] le vrai CT60 suit le modèle.
+- Exactitude : 0 image différente [SIM] (mêmes séries), 0 fausse sur 500 [H].
