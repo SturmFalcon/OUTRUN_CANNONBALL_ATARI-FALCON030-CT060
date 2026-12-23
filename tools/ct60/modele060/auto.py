@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Rejoue la regle AUTO de main_loop_vsync() avec le cout de chaque image donne par le modele 060.
-   (un r.img par troncon : run.sh avec DS=L)
    auto.py [echelle] : echelle = vrai temps / temps du modele (1,18 sur R-Type)"""
 import sys,glob
 V=1000/60.; TAG='n7'
@@ -36,13 +35,13 @@ def joue(C,ech,delai=180,recul=False,lat=1,cap=90,logique=(1.4,.3),son=.7,detail
             if dv>=6 or m>=2:
                 if n<6:
                     n+=1; ch.append((i,n))
-                    if recul: att=min(att*2,3600) if i-monte<recul else delai
+                    if recul and n==2: att=min(att*2,3600) if i-monte<recul else delai
                 dv=up=0;h=0;gr=8
         else: dv=0
         k=n-1
         if n>1 and R+k*Lh<=cap/100*k*V and Rp+k*Lp<=(k+L(k))*V:
             up+=n
-            if up>=att: n-=1; up=dv=0;h=0;gr=8; monte=i; ch.append((i,n))
+            if up>=(att if n==2 else delai): n-=1; up=dv=0;h=0;gr=8; monte=i; ch.append((i,n))
         else: up=0
     d=[b[0]-a[0] for a,b in zip(aff,aff[1:])]
     # a-coup : une image tenue une autre duree que la precedente

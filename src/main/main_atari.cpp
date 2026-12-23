@@ -734,7 +734,7 @@ static void main_loop()
 // after about 3 s in which the average cost would fit the faster level with 10 % to spare and
 // the recent peak would still be shown on time (n - 1 + vsync_lat VBLs). outrun.ini vrate fixes
 // n instead (60, 30, 20, 15).
-// [-DAUTO_CALME] A faster level that does not hold for 20 s after the climb: the next climb waits
+// [-DAUTO_CALME] When 60 pictures/s does not hold for 20 s after the climb, the next climb waits
 // twice as long, up to a minute. Going back and forth between two rates is what the eye notices.
 // ------------------------------------------------------------------------------------------
 
@@ -783,7 +783,7 @@ static void main_loop_vsync()
     uint32_t R = 0, Lh = 0, R_peak = 0, Lh_peak = 0;   // fine units: picture, one half (smoothed / peak)
     int down_votes = 0, up_count = 0, grace = 0;
 #ifdef AUTO_CALME
-    int up_wait = 180;                      // VBLs with room for the faster level before it is tried
+    int up_wait = 180;                      // VBLs with room for 60 pictures/s before it is tried
     uint32_t climbed = g_vbl - 100000;      // when the last climb was
 #endif
     uint32_t miss_hist = 0;                 // last 32 pictures, bit = 1 if it missed its VBL
@@ -1079,7 +1079,8 @@ static void main_loop_vsync()
             if (++down_votes >= 6 || missed16 >= 2)
             {
 #ifdef AUTO_CALME
-                if (g_vbl - climbed > 1200) up_wait = 180;
+                if (n > 1) { }                  // between the slower ones: as before
+                else if (g_vbl - climbed > 1200) up_wait = 180;
                 else if (up_wait < 3600) up_wait *= 2;
 #endif
                 if (n < N_MAX) n++;
@@ -1096,7 +1097,7 @@ static void main_loop_vsync()
         {
             up_count += n;                  // VBLs spent with room for the faster level
 #ifdef AUTO_CALME
-            if (up_count >= up_wait) { n--; up_count = down_votes = 0; miss_hist = 0; grace = 8; climbed = g_vbl; }
+            if (up_count >= (n == 2 ? up_wait : 180)) { n--; up_count = down_votes = 0; miss_hist = 0; grace = 8; climbed = g_vbl; }
 #else
             if (up_count >= 180) { n--; up_count = down_votes = 0; miss_hist = 0; grace = 8; }
 #endif

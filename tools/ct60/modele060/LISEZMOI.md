@@ -275,3 +275,5 @@ et sur la grille de départ, où les sprites ne sont pas encore prêts.
   une minute au plus). Prix : la part du temps passée à 60 images/s baisse de 35 à 28 % (x 1).
 - Garder une image d'avance de plus à 60 images/s (vsync_lat 2) : essayé dans auto.py, presque rien, écarté.
 - Exactitude : 0 image différente, mêmes séries que ci-dessus.
+- [H] Hatari, 400 images : en retard 8 -> 1 à 15 images/s fixes ; AUTO 18,9 -> 19,2 images/s ; RGB sans retard ; 0 coupure de son ;
+  ROWCHECK 0 fausse sur 400. Essayée aussi entre 30, 20 et 15 images/s, la règle AUTO_CALME faisait perdre 10 % : gardée pour 60 / 30 seulement.
