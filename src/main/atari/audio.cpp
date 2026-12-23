@@ -267,7 +267,13 @@ void atari_sound_unlock()
 
 void Audio::start_irq()
 {
+#ifdef SNDDSP
+    // The DSP plays the sound by itself only when it is fed from the interrupt: with fm_dsp = 1,
+    // sound_irq = 0 counts as 1 here (the sound would go back to the 68k, several times dearer).
+    if (irq_on || (!atari_opt.sound_irq && !atari_opt.fm_dsp)) return;
+#else
     if (irq_on || !atari_opt.sound_irq) return;
+#endif
     if (atari_opt.sound_irq == 2)
     {
         long cpu = 0;

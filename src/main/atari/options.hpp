@@ -41,6 +41,7 @@
                         when the game runs slower than real time. The sound then costs its
                         time whatever the picture rate, so "sound = 2" works as "sound = 1".
                         0 = one step of sound per game step, from the main loop.
+                        (68060 build with fm_dsp = 1: counts as 1, the DSP plays the sound itself.)
                         2 = 1 with a 68040/68060, 0 with a 68030 (default): on a 16 MHz 68030
                         a step of sound alone (sound driver ~10 ms, PCM chip ~19 ms, FM on the
                         DSP ~3 ms, mix ~3 ms) needs more than the 33 ms it lasts, so from an
