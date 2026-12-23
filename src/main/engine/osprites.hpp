@@ -174,6 +174,11 @@ private:
 
 	// Converted sprite entries in RAM for hardware.
 	uint8_t sprite_order[0x2000];
+#ifdef ORDRE_BITS
+    // [-DORDRE_BITS] One bit per priority whose count in sprite_order is not 0: sprite_copy() goes straight
+    // to them instead of reading the 512 counts, each in its own cache line.
+    uint32_t order_used[0x200 / 32];
+#endif
 	uint8_t sprite_order2[0x2000];
 
     void sprite_control();

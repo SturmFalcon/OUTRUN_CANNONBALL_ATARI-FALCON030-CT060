@@ -55,6 +55,9 @@ void OSprites::init()
         sprite_order[i] = 0;
         sprite_order2[i] = 0;
     }
+#ifdef ORDRE_BITS
+    std::memset(order_used, 0, sizeof(order_used));
+#endif
 
     // Reset hardware entries
     for (uint16_t i = 0; i < JUMP_ENTRIES_TOTAL; i++)
@@ -393,6 +396,9 @@ void OSprites::do_spr_order_shadows(oentry* input)
     {
         bytes_to_copy++;
         sprite_order[priority] = bytes_to_copy;
+#ifdef ORDRE_BITS
+        order_used[priority >> 9] |= 0x80000000u >> ((priority >> 4) & 31);
+#endif
         sprite_order[priority + bytes_to_copy + 1] = input->jump_index; // put at offset +2
         spr_cnt_main++;
     }
@@ -472,6 +478,9 @@ void OSprites::sprite_copy()
 
     // look up in sprite_order
     int32_t src_addr = -0x10;
+#ifdef ORDRE_BITS
+    int used_at = 0;
+#endif
 
     // copy to sprite_entries
     uint32_t dst_index = 0;
@@ -479,7 +488,15 @@ void OSprites::sprite_copy()
     // Get next relevant entry (number of bytes to copy, followed by indexes of sprites)
     while (spr_cnt_main_copy != 0)
     {
+#ifdef ORDRE_BITS
+        while (used_at < 0x200 / 32 && !order_used[used_at]) used_at++;
+        if (used_at == 0x200 / 32) break;
+        const int used_bit = __builtin_clz(order_used[used_at]);
+        order_used[used_at] &= ~(0x80000000u >> used_bit);
+        src_addr = (used_at * 32 + used_bit) << 4;
+#else
         src_addr += 0x10;
+#endif
         uint8_t bytes_to_copy = sprite_order[src_addr]; // warning: actually reads a word here normally, so this is wrong
 
         // Copy the required number of bytes
