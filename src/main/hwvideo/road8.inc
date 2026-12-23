@@ -54,6 +54,12 @@ static inline void road8_two(uint8_t* d, const uint8_t* a, const uint8_t* b, con
 // the road graphics is kept as the list of its stretches, and a row of the picture is filled
 // stretch by stretch instead of being looked up pixel by pixel.
 struct Flat { int16_t end, value; };            // up to this pixel of the 512, this value
+#ifdef ROUTE_ASM
+// [-DROUTE_ASM] Kept as what it adds to an offset in the table of pens: as road 0, and as road 1.
+#define FLAT(v) ((int16_t)((v) << 13 | (v) << 2))
+#else
+#define FLAT(v) ((int16_t)(v))
+#endif
 static Flat*    flats = 0;
 static uint32_t flat_row[513];                  // where the list of a row starts
 
@@ -74,19 +80,131 @@ void HWRoad::flats_build()
                 const int now = x < 512 ? s[x] : 3;
                 if (now != v)
                 {
-                    if (turn) { flats[n].end = (int16_t)x; flats[n].value = (int16_t)v; }
+                    if (turn) { flats[n].end = (int16_t)x; flats[n].value = FLAT(v); }
                     n++;
                     v = now;
                 }
                 if (x == 512) break;
             }
-            if (turn) { flats[n].end = 0x7fff; flats[n].value = 3; }
+            if (turn) { flats[n].end = 0x7fff; flats[n].value = FLAT(3); }
             n++;
         }
         if (!turn && !(flats = (Flat*)std::malloc(n * sizeof(Flat)))) return;
     }
 }
 
+#ifdef ROUTE_ASM
+// road8_flats() below for W = 320, all its state in registers.
+//   a0 a1 the stretches, d1 d2 where they end, d3 d4 p0 p1, a2 pens, a3 the row
+//   d0 the pen from pixel d7 to a6, d5 the next one, a4 a5 what is being filled
+static void __attribute__((noinline)) road8_flats320(uint8_t* d, const Flat* a, int32_t p0, const Flat* b, int32_t p1, const uint32_t* pen)
+{
+    const void* q[6] = { a, b, pen, d, (const void*)p0, (const void*)p1 };
+    __asm__ volatile (
+        "    movem.l %%d2-%%d7/%%a2-%%a6,-(%%sp) \n"
+        "    move.l  %0,%%a4         \n"
+        "    movem.l (%%a4)+,%%a0-%%a3 \n"
+        "    movem.l (%%a4),%%d3-%%d4 \n"
+        "    subq.l  #4,%%a0         \n"
+        "    subq.l  #4,%%a1         \n"
+        "1:  addq.l  #4,%%a0         \n"
+        "    cmp.w   (%%a0),%%d3     \n"
+        "    bge.s   1b              \n"
+        "2:  addq.l  #4,%%a1         \n"
+        "    cmp.w   (%%a1),%%d4     \n"
+        "    bge.s   2b              \n"
+        "    move.w  (%%a0),%%d1     \n"
+        "    ext.l   %%d1            \n"
+        "    move.w  (%%a1),%%d2     \n"
+        "    sub.l   %%d3,%%d1       \n"
+        "    ext.l   %%d2            \n"
+        "    moveq   #0,%%d6         \n"
+        "    move.b  2(%%a0),%%d6    \n"
+        "    sub.l   %%d4,%%d2       \n"
+        "    add.b   3(%%a1),%%d6    \n"
+        "    moveq   #0,%%d7         \n"
+        "    move.l  (%%a2,%%d6.l),%%d0 \n"
+        // how far does this pen go?
+        "10: cmp.l   %%d1,%%d2       \n"
+        "    blt.s   12f             \n"
+        "    bgt.s   11f             \n"
+        "    addq.l  #4,%%a1         \n"       // both end here
+        "    move.w  (%%a1),%%d2     \n"
+        "    ext.l   %%d2            \n"
+        "    sub.l   %%d4,%%d2       \n"
+        "11: cmp.l   #320,%%d1       \n"
+        "    bge     19f             \n"
+        "    addq.l  #4,%%a0         \n"
+        "    move.l  %%d1,%%a6       \n"
+        "    move.b  2(%%a0),%%d6    \n"
+        "    move.w  (%%a0),%%d1     \n"
+        "    add.b   3(%%a1),%%d6    \n"
+        "    ext.l   %%d1            \n"
+        "    sub.l   %%d3,%%d1       \n"
+        "    move.l  (%%a2,%%d6.l),%%d5 \n"
+        "    cmp.l   %%d0,%%d5       \n"
+        "    beq.s   10b             \n"
+        "    bra.s   20f             \n"
+        "12: cmp.l   #320,%%d2       \n"
+        "    bge.s   19f             \n"
+        "    addq.l  #4,%%a1         \n"
+        "    move.l  %%d2,%%a6       \n"
+        "    move.b  2(%%a0),%%d6    \n"
+        "    move.w  (%%a1),%%d2     \n"
+        "    add.b   3(%%a1),%%d6    \n"
+        "    ext.l   %%d2            \n"
+        "    sub.l   %%d4,%%d2       \n"
+        "    move.l  (%%a2,%%d6.l),%%d5 \n"
+        "    cmp.l   %%d0,%%d5       \n"
+        "    beq.s   10b             \n"
+        // The last long may go beyond the end: what follows is drawn over it. The first one is not aligned.
+        "20: moveq   #3,%%d6         \n"
+        "    lea     3(%%a6),%%a5    \n"
+        "    and.l   %%d7,%%d6       \n"
+        "    lea     (%%a3,%%d7.l),%%a4 \n"
+        "    beq.s   21f             \n"
+        "    cmp.l   #316,%%d7       \n"
+        "    bgt.s   30f             \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "    sub.l   %%d6,%%a4       \n"
+        "21: move.l  %%a5,%%d6       \n"
+        "    move.l  %%a6,%%d7       \n"
+        "    and.l   #-4,%%d6        \n"
+        "    add.l   %%a3,%%d6       \n"
+        "    sub.l   %%a4,%%d6       \n"
+        "    lsr.l   #3,%%d6         \n"
+        "    bcc.s   22f             \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "22: lsr.l   #1,%%d6         \n"
+        "    bcc.s   23f             \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "23: tst.l   %%d6            \n"
+        "    beq.s   25f             \n"
+        "24: move.l  %%d0,(%%a4)+    \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "    move.l  %%d0,(%%a4)+    \n"
+        "    subq.l  #1,%%d6         \n"
+        "    bne.s   24b             \n"
+        "25: move.l  %%d5,%%d0       \n"
+        "    cmp.l   #320,%%d7       \n"
+        "    bne     10b             \n"
+        "    bra.s   40f             \n"
+        "19: move.l  #320,%%a6       \n"
+        "    bra.s   20b             \n"
+        "30: move.b  %%d0,(%%a4)+    \n"       // the last three pixels at most
+        "    addq.l  #1,%%d7         \n"
+        "    cmp.l   %%a6,%%d7       \n"
+        "    bne.s   30b             \n"
+        "    moveq   #0,%%d6         \n"
+        "    bra.s   25b             \n"
+        "40: movem.l (%%sp)+,%%d2-%%d7/%%a2-%%a6 \n"
+        : : "a" (q) : "d0", "d1", "a0", "a1", "cc", "memory");
+}
+#endif
+
+#ifndef ROUTE_ASM
 // The stretches of road 0 and road 1 from pixels p0 and p1 of their strips on (negative: left of it).
 // pen[value0 * 8 + value1] = the pen, four times.
 static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b, int p1, const uint32_t* pen, int W)
@@ -141,6 +259,7 @@ static inline void road8_flats(uint8_t* d, const Flat* a, int p0, const Flat* b,
         c = next;
     }
 }
+#endif
 #endif
 
 void HWRoad::foreground8(uint8_t* pixels)
@@ -244,8 +363,13 @@ void HWRoad::foreground8(uint8_t* pixels)
         {
             const uint32_t r0 = (data0 & 0x800) || control == 3 ? 512 : (data0 >> 1) & 0xff;
             const uint32_t r1 = (data1 & 0x800) || control == 0 ? 512 : 0x100 + ((data1 >> 1) & 0xff);
+#ifdef ROUTE_ASM
+            road8_flats320(pixels + y * W, flats + flat_row[r0], h0 < 0x200 ? h0 : h0 - 0x1000,
+                           flats + flat_row[r1], h1 < 0x200 ? h1 : h1 - 0x1000, cur->pen);
+#else
             road8_flats(pixels + y * W, flats + flat_row[r0], h0 < 0x200 ? h0 : h0 - 0x1000,
                         flats + flat_row[r1], h1 < 0x200 ? h1 : h1 - 0x1000, cur->pen, W);
+#endif
             continue;
         }
 #endif
