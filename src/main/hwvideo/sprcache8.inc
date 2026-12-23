@@ -252,6 +252,64 @@ namespace sprcache8
         if (n & 2) { *(uint16_t __attribute__((may_alias))*)d = *(const uint16_t __attribute__((may_alias))*)s; d += 2; s += 2; }
         if (n & 1) *d = *s;
     }
+#ifdef DIRECT3
+    // Longs that are the same as the one before cost a comparison. Returns at the end of the longs, or at
+    // one with a pen whose darkened pen is not known yet.
+    static inline uint8_t* dark_longs(uint8_t* d, int32_t longs)
+    {
+        const uint8_t* const dark = g_dark;
+        uint32_t v, seen, out, i = 0, t;
+        __asm__ volatile (
+            "    move.l  (%0),%4         \n"
+            "    not.l   %4              \n"       // anything else than the first one
+            "1:  move.l  (%0),%3         \n"
+            "    cmp.l   %4,%3           \n"
+            "    bne.s   3f              \n"
+            "2:  move.l  %5,(%0)+        \n"
+            "    subq.l  #1,%1           \n"
+            "    bne.s   1b              \n"
+            "    bra.s   4f              \n"
+            "3:  move.l  %3,%4           \n"
+            "    rol.l   #8,%3           \n"
+            "    move.b  %3,%2           \n"
+            "    rol.l   #8,%3           \n"
+            "    move.b  (%7,%2.l),%5    \n"
+            "    move.b  %3,%2           \n"
+            "    lsl.l   #8,%5           \n"
+            "    rol.l   #8,%3           \n"
+            "    move.b  (%7,%2.l),%5    \n"
+            "    move.b  %3,%2           \n"
+            "    lsl.l   #8,%5           \n"
+            "    rol.l   #8,%3           \n"
+            "    move.b  (%7,%2.l),%5    \n"
+            "    move.b  %3,%2           \n"
+            "    lsl.l   #8,%5           \n"
+            "    move.b  (%7,%2.l),%5    \n"
+            "    move.l  %5,%6           \n"       // a byte 0xff in it? (~x has a zero byte)
+            "    move.l  %5,%3           \n"
+            "    not.l   %6              \n"
+            "    sub.l   #0x01010101,%6  \n"
+            "    and.l   %3,%6           \n"
+            "    and.l   #0x80808080,%6  \n"
+            "    beq.s   2b              \n"
+            "4:                          \n"
+            : "+a" (d), "+d" (longs), "+d" (i), "=&d" (v), "=&d" (seen), "=&d" (out), "=&d" (t) : "a" (dark) : "cc", "memory");
+        return d;
+    }
+    static inline void darken(uint8_t* d, int n)
+    {
+        for (; n > 0 && ((unsigned long)d & 3); n--, d++) *d = DARK(*d);
+        while (n >= 4)
+        {
+            uint8_t* const e = dark_longs(d, n >> 2);
+            n -= e - d;
+            d = e;
+            if (n < 4) break;
+            for (int i = 0; i < 4; i++, n--, d++) *d = DARK(*d);
+        }
+        for (; n > 0; n--, d++) *d = DARK(*d);
+    }
+#else
     static inline void darken(uint8_t* d, int n)
     {
         for (; n > 0 && ((unsigned long)d & 3); n--, d++) *d = DARK(*d);
@@ -271,6 +329,7 @@ namespace sprcache8
         }
         for (; n > 0; n--, d++) *d = DARK(*d);
     }
+#endif
     // All the runs of a row that is wholly inside the window.
     static inline void whole_row(uint8_t* d, const int16_t* o)
     {
@@ -391,7 +450,7 @@ namespace sprcache8
     }
 
     // A shape that is not ready, pixel by pixel; same limits as the ordinary drawing.
-    static void direct(uint8_t* pixels, int bank, int32_t addr, int32_t pitch, int32_t vzoom, int32_t hzoom, int flip, int32_t xdelta,
+    static void direct_c(uint8_t* pixels, int bank, int32_t addr, int32_t pitch, int32_t vzoom, int32_t hzoom, int flip, int32_t xdelta,
                        int32_t height, uint32_t color, uint8_t shadow, int32_t xpos, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
     {
         const uint8_t*  dec  = spr_dec + 0x10000 * 8 * bank;
@@ -504,5 +563,62 @@ namespace sprcache8
             addr += pitch * (yacc >> 9);
             yacc &= 0x1ff;
         }
+    }
+
+#ifdef DIRECT3
+    static void put_slow(uint8_t* d, int16_t* t, int32_t v, uint32_t color) { put(d, t, v, color); }
+#include "spr8_asm.inc"
+#endif
+
+    static void direct(uint8_t* pixels, int bank, int32_t addr, int32_t pitch, int32_t vzoom, int32_t hzoom, int flip, int32_t xdelta,
+                       int32_t height, uint32_t color, uint8_t shadow, int32_t xpos, int32_t top, int32_t ydelta, int32_t x1, int32_t x2)
+    {
+#ifdef DIRECT3
+        if (edges[1])
+        {
+            int32_t y = top, yacc = 0;
+            for (; height > 0 && (ydelta > 0 ? y < 0 : y >= S16_HEIGHT); height--, y += ydelta)
+            {
+                yacc += vzoom;
+                addr += pitch * (yacc >> 9);
+                yacc &= 0x1ff;
+            }
+            const int32_t room = ydelta > 0 ? S16_HEIGHT - y : y + 1;
+            if (height > room) height = room;
+            if (height <= 0) return;
+            int16_t t[16];
+            pens_of(t, shadow);
+            Direct q;
+            q.rows = height;
+            q.drawn = g_row_draw + y;
+            q.touch = g_touch + y;
+            q.line = pixels + y * S16_WIDTH + xpos;
+            q.addr = addr; q.yacc = yacc; q.vzoom = vzoom; q.pitch = pitch;
+            q.ydelta = ydelta; q.ytouch = ydelta * 4; q.yline = ydelta * S16_WIDTH;
+            q.edge = edges[flip] + 0x10000 * bank;
+            q.src = spr_dec + 0x10000 * 8 * bank + (flip ? 7 : 0);
+            q.recip = 0x800000u / (uint32_t)hzoom;
+            q.hzoom = hzoom;
+            q.lo = xdelta > 0 ? x1 - xpos : xpos - (x2 - 1);
+            q.hi = xdelta > 0 ? x2 - xpos : xpos - x1 + 1;
+            q.color = color; q.xpos = xpos;
+            q.sign = flip ? -1 : 0; q.bias = flip ? 512 : 0; q.step = flip ? -hzoom : hzoom;
+            q.put = put_slow; q.t = t; q.dark = g_dark;
+            for (;;)
+            {
+                if (xdelta > 0) direct_right(&q); else direct_left(&q);
+                if (q.rows <= 0) return;
+                // A row without an end mark.
+                const int32_t at = q.drawn - g_row_draw;
+                direct_c(pixels, bank, q.addr, pitch, vzoom, hzoom, flip, xdelta, 1, color, shadow, xpos, at, ydelta, x1, x2);
+                if (!--q.rows) return;
+                q.drawn += q.ydelta; q.touch += ydelta; q.line += q.yline;
+                q.yacc += vzoom;
+                q.addr += pitch * (q.yacc >> 9);
+                q.yacc &= 0x1ff;
+            }
+        }
+#endif
+        direct_c(pixels, bank, addr, pitch, vzoom, hzoom, flip, xdelta, height, color, shadow, xpos, top, ydelta, x1, x2);
     }
 }
