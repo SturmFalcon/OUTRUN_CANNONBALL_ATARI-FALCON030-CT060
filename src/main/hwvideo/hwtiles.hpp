@@ -38,6 +38,8 @@ public:
     void layer8_start(struct Layer8& l, int page_index);
     void layer8_line(const struct Layer8& l, uint8_t* buf, int y);
     void text_layer8(uint8_t* buf, int priority_draw);
+    void text_change8(uint32_t* change);                        // -DTEXTE_GARDE
+    void text_draw8(uint8_t* buf, const uint32_t* wiped);
 #endif
 #ifdef CIELFIXE
     uint32_t gen;                       // changes with the tiles or the tile map

@@ -43,9 +43,10 @@ namespace sprcache { void idle(); extern uint32_t g_hit,g_built,g_direct,g_flush
 #ifdef ECR256
 #include "atari/video256.hpp"
 uint32_t g_sim_pal[256]; static uint16_t dec[320*240];
-static const uint16_t* decode(const void*p){ const uint16_t*s=(const uint16_t*)p; uint16_t pc[256]; for(int i=0;i<256;i++){uint32_t c=g_sim_pal[i]; pc[i]=((c>>27)&31)<<11|((c>>18)&63)<<5|((c>>3)&31);} for(int g=0;g<4800;g++,s+=8) for(int k=0;k<16;k++){int v=0; for(int b=0;b<8;b++) v|=((s[b]>>(15-k))&1)<<b; dec[g*16+k]=pc[v];} return dec; }
+static const uint16_t* decode(const void*p){ const uint16_t*s=(const uint16_t*)p; if(!g_e256) return s; uint16_t pc[256]; for(int i=0;i<256;i++){uint32_t c=g_sim_pal[i]; pc[i]=((c>>27)&31)<<11|((c>>18)&63)<<5|((c>>3)&31);} for(int g=0;g<4800;g++,s+=8) for(int k=0;k<16;k++){int v=0; for(int b=0;b<8;b++) v|=((s[b]>>(15-k))&1)<<b; dec[g*16+k]=pc[v];} return dec; }
 #else
 #define decode(p) ((const uint16_t*)(p))
+static uint32_t g_e256_gc,g_e256_short;
 #endif
 
 void* operator new(std::size_t n){ return calloc(1, n?n:1); }
@@ -60,7 +61,7 @@ void atari_sound_lock(){} void atari_sound_unlock(){}
 static uint8_t* st_next=0; static const void* phys=0;
 extern "C" {
 long Mxalloc(long n,int mode){ if(mode==3) return (long)malloc(n); if(!st_next){ st_next=(uint8_t*)mmap((void*)0x50000000,0x400000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);} long r=(long)st_next; st_next+=(n+15)&~15; return r; }
-void* Physbase(void){ return (void*)phys; } long VsetMode(int){return 0;} long VgetMonitor(void){return 2;} long VgetSize(int){return 320*240*2;}
+void* Physbase(void){ return (void*)phys; } long VsetMode(int){return 0;} long VgetMonitor(void){return getenv("MON")?atoi(getenv("MON")):2;} long VgetSize(int){return 320*240*2;}
 void VsetScreen(long,long p,short,short){ if(p!=-1) phys=(void*)p; }
 void __attribute__((noinline)) m_deb(void){__asm__ volatile("nop");} void __attribute__((noinline)) m_compose(void){__asm__ volatile("nop");}
 void __attribute__((noinline)) m_c2p(void){__asm__ volatile("nop");} void __attribute__((noinline)) m_fin(void){__asm__ volatile("nop");}
@@ -94,7 +95,7 @@ void Input::frame_done(){ memcpy(keys_old,keys,sizeof keys); int f=cannonball::f
     if(x>60) keys[LEFT]=false,keys[RIGHT]=true; else if(x<-60) keys[LEFT]=true; } }
 int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
   int n0=atoi(av[1]),n1=atoi(av[2]); conduite=atoi(av[3]); int pas=atoi(av[4]); const char*d=ac>5?av[5]:0;
-  config.load(); atari_load_options("outrun.ini"); config.data.rom_path=ROMD "/"; config.data.res_path=RESD "/";
+  config.load(); atari_load_options(getenv("INI")?getenv("INI"):"outrun.ini"); config.data.rom_path=ROMD "/"; config.data.res_path=RESD "/";
   if(conduite==2) config.engine.dip_traffic=3;
   if(!roms.load_revb_roms(config.sound.fix_samples)){puts("roms");return 1;}
   config.set_fps(config.video.fps); if(!video.init(&roms,&config.video)){puts("video");return 1;}

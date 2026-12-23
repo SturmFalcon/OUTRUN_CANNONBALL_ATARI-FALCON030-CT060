@@ -13,6 +13,11 @@ static inline void copy_cols8(uint8_t* d, const uint8_t* s, uint32_t m)
         }
 }
 
+#ifdef TEXTE_GARDE
+static uint32_t text_change[29], text_wiped[29];    // per line of characters, see hwtiles::text_change8()
+static bool     text_keep = false;                  // the text of this picture is done that way
+#endif
+
 static void background8()
 {
     int16_t col[232];
@@ -24,6 +29,18 @@ static void background8()
     if (usable && back_ver == g_back_ver && memcmp(key, fond_key, sizeof(key)) == 0) fond_still++;
     else { fond_still = 0; fond_ok = false; memcpy(fond_key, key, sizeof(key)); back_ver = g_back_ver; }
     g_dirty_on = usable;
+#ifdef TEXTE_GARDE
+    // (moved or scrolled text and rows left out: all of it is drawn, as before)
+    static bool was_kept = false;
+    text_keep = usable;
+    if (usable)
+    {
+        video.tile_layer->text_change8(text_change);
+        if (!was_kept) { background_forget(); g_dirty_on = false; }
+    }
+    was_kept = usable;
+    for (int l = 0; l < 28; l++) text_wiped[l] = COLS_ALL;
+#endif
 
     if (fond_still < 2)
     {
@@ -65,13 +82,27 @@ static void background8()
     }
     for (int y = 0; y < S16_HEIGHT; y++)
     {
-        if (!g_tile_draw[y]) { g_dirty[y] = COLS_ALL; prev_col[y] = -2; continue; }
+        if (!g_tile_draw[y])
+        {
+            g_dirty[y] = COLS_ALL; prev_col[y] = -2;
+#ifdef TEXTE_GARDE
+            text_wiped[y >> 3] = COLS_ALL;
+#endif
+            continue;
+        }
+#ifdef TEXTE_GARDE
+        if (!(y & 7)) text_wiped[y >> 3] = 0;
+        const uint32_t m = prev_col[y] == col[y] ? text_keep ? g_touch[y] | text_change[y >> 3] : g_touch[y] : COLS_ALL;
+        text_wiped[y >> 3] |= m;
+#else
         const uint32_t m = prev_col[y] == col[y] ? g_touch[y] : COLS_ALL;
+#endif
         if (m) copy_cols8(g_px8 + y * S16_WIDTH, g_fond8 + y * S16_WIDTH, m);
         g_dirty[y] = m;
         prev_col[y] = col[y];
     }
 }
+
 
 static void picture8(bool enabled)
 {
@@ -105,6 +136,10 @@ static void picture8(bool enabled)
     video.sprite_layer->render(8);
 #ifdef STAGEPROF
     const uint32_t t4 = PERF_NOW();
+#endif
+#ifdef TEXTE_GARDE
+    if (text_keep) video.tile_layer->text_draw8(g_px8, text_wiped);
+    else
 #endif
     video.tile_layer->text_layer8(g_px8, 1);
     for (int y = 0; y < S16_HEIGHT; y++) g_dirty[y] |= g_touch[y];

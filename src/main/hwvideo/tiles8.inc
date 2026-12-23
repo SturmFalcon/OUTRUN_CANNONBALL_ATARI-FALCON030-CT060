@@ -176,6 +176,87 @@ void hwtiles::background8(uint8_t* buf, const int16_t* col)
     }
 }
 
+#ifdef TEXTE_GARDE
+// [-DTEXTE_GARDE] g_px8 still holds the text of the picture before. Where it is the same, and no
+// sprite came over it, it is neither wiped, nor drawn, nor compared with the screen again.
+extern uint32_t g_dirty[232];           // ../video.cpp
+struct Text8 { uint32_t text[20]; uint32_t cells, colours; int n; uint8_t at[40]; };
+static Text8 text8[28];
+static int text8_bank = -1;
+static uint32_t text8_ver[8];
+
+static uint32_t text8_moved()           // colours whose pens have changed since the text was drawn
+{
+    uint32_t m = 0;
+    for (int c = 0; c < 8; c++) if (text8_ver[c] != g_pal_ver[c]) m |= 1u << c;
+    return m;
+}
+
+// Before the background: change[line] = 16-pixel columns to be wiped, their text is not the same.
+void hwtiles::text_change8(uint32_t* change)
+{
+    const uint32_t moved = text8_moved();
+    const uint32_t bank = tile_banks[0] * 0x1000;
+    const bool all = text8_bank != tile_banks[0];
+    text8_bank = tile_banks[0];
+    for (int my = 0; my < 28; my++)
+    {
+        Text8& l = text8[my];
+        const u16_alias* p = (const u16_alias*)(text_ram + (uint32_t)my * 128 + 2 * 24);
+        const long8* now = (const long8*)p;
+        uint32_t diff = 0;
+        for (int k = 0; k < 20; k++)
+        {
+            const uint32_t v = now[k];
+            if (v != l.text[k]) { l.text[k] = v; diff |= 1u << k; }
+        }
+        const uint32_t old = l.cells;
+        if (diff || all)
+        {
+            l.cells = l.colours = 0;
+            l.n = 0;
+            for (int k = 0; k < 40; k++)
+            {
+                const uint32_t d = p[k];
+                if (!(d >> 15) || (((d & 0x1ff) + bank) & (NUM_TILES - 1)) == 0) continue;
+                l.at[l.n++] = (uint8_t)k;
+                l.cells |= 1u << (k >> 1);
+                l.colours |= 1u << ((d >> 9) & 7);
+            }
+        }
+        change[my] = (old | l.cells) & (all || (l.colours & moved) ? 0xffffffff : diff);
+    }
+}
+
+
+// After the sprites: the text of the columns wiped (wiped[line]) or touched by a sprite.
+void hwtiles::text_draw8(uint8_t* buf, const uint32_t* wiped)
+{
+    if (!tile8_ready()) return;
+    const uint32_t moved = text8_moved();
+    const uint32_t bank = tile_banks[0] * 0x1000;
+    for (int c = 0; c < 8; c++) text8_ver[c] = g_pal_ver[c];
+    for (int my = 0; my < 28; my++)
+    {
+        const Text8& l = text8[my];
+        if (!l.n) continue;
+        const int y = 8 * my;
+        uint32_t todo = wiped[my];
+        for (int r = 0; r < 8; r++) todo |= g_touch[y + r];
+        if (l.colours & moved) { todo = l.cells; for (int r = 0; r < 8; r++) g_dirty[y + r] |= l.cells; }
+        if (!(todo & l.cells)) continue;
+        const u16_alias* p = (const u16_alias*)l.text;
+        for (int k = 0; k < l.n; k++)
+        {
+            const uint32_t at = l.at[k];
+            if (!(todo >> (at >> 1) & 1)) continue;
+            const uint32_t d = p[at];
+            tile8_draw(buf + y * S16_WIDTH + 8 * at, tile8_get(tiles, ((d & 0x1ff) + bank) & (NUM_TILES - 1), (d >> 9) & 7), 0xff);
+        }
+    }
+}
+#endif
+
 void hwtiles::text_layer8(uint8_t* buf, int priority_draw)
 {
     if (!tile8_ready()) return;
