@@ -57,6 +57,10 @@ extern "C" long __stksize = 262144L;
 
 #include "atari/timer.hpp"
 #include "atari/input.hpp"
+#if defined(MODE_ST) && defined(__mc68060__)
+extern int g_st_mode;                   // atari/stmode.inc
+int st_mode_pages();
+#endif
 #include "atari/options.hpp"
 #include "atari/dsp_replay.hpp"
 #include "atari/dspmod.hpp"
@@ -1002,6 +1006,9 @@ static void main_loop_vsync()
                     FILE* tf = fopen("JOURNAUX\\CBBENCH.LOG", "a");
                     if (tf)
                     {
+#if defined(MODE_ST) && defined(__mc68060__)
+                        fprintf(tf, "STMODE mode=%d pages=%d (0 write-through, 1 copy-back, 2 precise, 3 buffered, -1 unknown)\r\n", g_st_mode, st_mode_pages());
+#endif
 #ifdef FAISCEAU
                         fprintf(tf, "BEAM pictures=%lu missed=%lu torn=%lu stalls=%lu\r\n", (unsigned long)g_beam_pics, (unsigned long)g_beam_missed, (unsigned long)g_beam_torn, (unsigned long)g_beam_stalls);
 #endif

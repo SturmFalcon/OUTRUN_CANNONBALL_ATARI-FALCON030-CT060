@@ -277,3 +277,31 @@ et sur la grille de départ, où les sprites ne sont pas encore prêts.
 - Exactitude : 0 image différente, mêmes séries que ci-dessus.
 - [H] Hatari, 400 images : en retard 8 -> 1 à 15 images/s fixes ; AUTO 18,9 -> 19,2 images/s ; RGB sans retard ; 0 coupure de son ;
   ROWCHECK 0 fausse sur 400. Essayée aussi entre 30, 20 et 15 images/s, la règle AUTO_CALME faisait perdre 10 % : gardée pour 60 / 30 seulement.
+
+## Réécritures pour le 68060, 2026-12-23 22:20 (Paris)
+
+Scènes chargées = 534-552, 1808-1822, 3296-3306 (conduite 0), 1978-1990, 3500-3520, 700-720 (conduite 2), une image
+par pas de jeu, sans logique ni son. Tout [SIM], ms par image.
+
+| | scènes chargées | six scènes à 60/s | scènes jamais réglées |
+|---|---|---|---|
+| avant (703b060) | 18,88 | 11,67 | 11,14 |
+| + DIRECT3 : sprite pas encore prêt dessiné d'un bout à l'autre en assembleur (spr8_asm.inc) | 18,23 | - | - |
+| + C2PAHEAD=2 : les deux groupes suivants lus AVANT d'écrire à l'écran | 16,82 | - | - |
+| + ombres en assembleur, tuiles rangées sur 9 lignes de cache | 16,66 | - | - |
+| + route sans champ de bits | 16,63 | 10,65 | 10,45 |
+
+- C2PAHEAD : une lecture hors cache attend que toutes les écritures en ST-RAM soient finies. Lire la suite d'abord
+  laisse le 060 comparer et tourner le groupe suivant pendant ces écritures. Quatre instructions. Ne sert que si la
+  ST-RAM est « imprécise » : si chaque écriture bloque (`serie=1`), 19,68 devient 19,01 au lieu de 18,88 et 16,63.
+- MODE_ST, `st_buffer=1` (éteint) : passe les pages des écrans du mode 2 au mode 3 du MMU, remis à la sortie. Ligne
+  STMODE du journal : mode trouvé. [H] sans MMU : mode -1, rien n'est touché. Jamais essayé en vrai.
+- ORDRE_BITS : sprite_copy() lisait 512 compteurs, un par ligne de cache. Un pas de jeu 2,81 à 2,55 ms.
+- FPU : pas essayé dans le jeu. Zoom : la position doit redevenir un entier à chaque point, plus cher que
+  addition + décalage. Remplissages : 2 cycles par 16 points au mieux, 0,03 ms de route par image [estimation], et un
+  nombre à virgule ne transporte pas toutes les suites d'octets sans les changer.
+- Écarté : une fonction par ligne de sprite (19,39, l'appel coûte plus que la boucle ne gagne) ; plus de sprites
+  préparés d'avance (SPLATE 0 ou 1, budget 2 ou 1000 : 20,71 à 21,99 contre 20,82, sans temps libre).
+- Exactitude : 0 image différente (4 x 1500, 15 étapes 1600, pause 450, menu 750, réglages VGA et RGB). ROWCHECK
+  0 / 400 [H]. CB030 (779016a4) et CLASSIQUE=1 (7448b012) inchangés.
+- [H] VGA 29,7 à 28,3 ms ; RGB 31,1 ; aucune image en retard ; 0 manque de son.

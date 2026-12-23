@@ -208,6 +208,7 @@ Each option is described in [`outrun.ini.example`](outrun.ini.example).
 | `vscale` | 50..100 | 100 | % of the 224 lines that are computed (67 gives +17 %, 50 gives +26 %) |
 | `road_hres` | 0 / 1 | 0 | Road computed at half horizontal resolution (+5 %); no effect in `CB060.TOS`, where the road is always complete |
 | `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, at 60 pictures/s only: the picture is written into the screen on display, behind the beam (a little faster). Never tried on a real machine: back to 0 if the picture tears |
+| `st_buffer` | 0 / 1 | 0 | `CB060.TOS`: 1 = if the CT60's MMU settings make the processor wait for every write to the screen, let it go on computing meanwhile; put back when the game ends. Never tried on a real machine |
 | `cadence` | 0..4 | 0 | Game steps between two frames: 0 = auto, 1 = 30 fps, 2 = 15, 3 = 10, 4 = 7.5 |
 | `fps` | 0, 10..30 | 0 | Steady picture rate in between (e.g. 25 or 20), replaces `cadence`; the game slows down if the machine cannot draw that many |
 | `sound` | 0 / 1 / 2 | 2 | 0 = silent, 1 = sound always synthesised, 2 = sound only when CPU time is left |

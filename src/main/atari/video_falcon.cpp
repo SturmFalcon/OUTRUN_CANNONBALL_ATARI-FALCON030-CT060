@@ -459,6 +459,8 @@ Render::~Render()
 // Picks a 16-bit video mode at least 224 lines high for the monitor in use, allocates the
 // three screen buffers in ST-RAM and switches to that mode. The mode and screen address
 // found on entry are saved for disable(). False if no suitable mode exists.
+#include "atari/stmode.inc"
+
 bool Render::init(int in_src_width, int in_src_height, int /*scale*/, int /*video_mode*/, int /*scanlines*/)
 {
     // Captured before anything below changes the display - see disable() and video.hpp.
@@ -528,6 +530,9 @@ bool Render::init(int in_src_width, int in_src_height, int /*scale*/, int /*vide
         std::memset(screen_buffer[i], 0, size);
         shadow[i] = (uint16_t*)std::malloc(S16_WIDTH * S16_HEIGHT * 2);
         shadow_invalidate(i);
+#if defined(MODE_ST) && defined(__mc68060__)
+        st_mode_screen(screen_buffer[i], (uint32_t)size);
+#endif
     }
 
 #ifdef MOVE16
@@ -550,6 +555,9 @@ bool Render::init(int in_src_width, int in_src_height, int /*scale*/, int /*vide
 // Puts back the video mode and screen address saved by init().
 void Render::disable()
 {
+#if defined(MODE_ST) && defined(__mc68060__)
+    st_mode_end();
+#endif
     // Buffers stay allocated: TOS reclaims them at exit.
     // Puts the display back the way init() found it (see saved_physbase/saved_mode there), so
     // EmuTOS's own desktop is actually visible again after quitting instead of the last game

@@ -87,6 +87,9 @@
                     written into the screen on display, behind the beam (atari/vsync.hpp), one
                     VBL less delay and fewer writes. 0 = always a hidden screen (default: never
                     seen on real hardware yet, a mistake would show as tearing).
+      st_buffer 0   68060 build: 1 = if the MMU makes the processor wait for each write to the
+                    screens, let it go on computing (atari/stmode.inc); put back at the end. The
+                    journal's STMODE line says whether it applies. Never tried on real hardware.
       stpump    0   with vsync on a 68040/68060: screen writes of a picture spread over the next
                     picture's drawing, N longs at a time (1..16), to hide the ST-RAM bus behind
                     the computation (atari/stpump.hpp). 0 = off. Real hardware only can show a gain.
@@ -136,6 +139,9 @@ struct AtariOptions
     int stpump;                           // ST write pump (atari/stpump.hpp): longs per call, 0 = off
 #ifdef FAISCEAU
     int beam;                             // 1: at 60 pictures/s, write behind the beam (atari/vsync.hpp)
+#endif
+#ifdef MODE_ST
+    int st_buffer;                        // 1: screen writes go through the 68060's write buffer (atari/stmode.inc)
 #endif
 };
 
