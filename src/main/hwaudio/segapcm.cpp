@@ -59,6 +59,9 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#ifdef PCMFIN
+#include <cmath>
+#endif
 #include "atari/options.hpp"
 #include "stdint.hpp"   // PERF_NOW/PERF_PRINTF (Test aid: -DPERF_PRINT, see below)
 struct PcmCh
@@ -147,6 +150,43 @@ void SegaPCM::init_fine()
         }
     }
     free(in);
+    if (atari_opt.engine_soft) soften_engine();
+}
+
+// The car engine sample (bank 1, a loop of ENGINE_LEN samples, heard all the time) carries a loud
+// hiss, as on the arcade machine: engine_soft=1 keeps it only up to about 2 kHz.
+#define ENGINE_ROM 0x10000
+#define ENGINE_LEN 0x700
+void SegaPCM::soften_engine()
+{
+    enum { HALF = 40, TAPS = 2 * HALF };
+    if (max_addr < ENGINE_ROM + 0x10000) return;
+    const uint8_t* const in = pcm_rom + ENGINE_ROM;
+    for (int ph = 0; ph < 4; ph++)
+    {
+        int32_t coef[TAPS];
+        double w[TAPS], sum = 0;
+        for (int t = 0; t < TAPS; t++)
+        {
+            const double q = t - HALF + 1 - (ph + 0.5) / 4;
+            w[t] = std::sin(2 * M_PI * 0.1 * q) / q * (0.54 + 0.46 * std::cos(M_PI * q / (HALF + 1)));
+            sum += w[t];
+        }
+        for (int t = 0; t < TAPS; t++) coef[t] = (int32_t)std::floor(w[t] / sum * 65536 + 0.5);
+        for (int i = 0; i < ENGINE_LEN; i++)
+        {
+            int32_t s = 32768;
+            int k = i - HALF + 1;
+            if (k < 0) k += ENGINE_LEN;
+            for (int t = 0; t < TAPS; t++)
+            {
+                s += coef[t] * (in[k] - 0x80);
+                if (++k == ENGINE_LEN) k = 0;
+            }
+            s = (s >> 16) + 0x80;
+            fine_rom[(ENGINE_ROM + i) * 4 + ph] = s < 0 ? 0 : s > 255 ? 255 : s;
+        }
+    }
 }
 #endif
 
@@ -332,7 +372,8 @@ const int32_t* SegaPCM::stream_update32()
         const uint32_t inc = inc_tab[regs[7]];
         const int32_t vol = ((int32_t)regs[2] << 16) + regs[3];
 #ifdef PCMFIN
-        const uint8_t* const fine = fine_rom && regs[7] >= FINE_MIN_DELTA && rom - pcm_rom < max_addr ? fine_rom + (rom - pcm_rom) * 4 : 0;
+        const bool engine = atari_opt.engine_soft && rom == pcm_rom + ENGINE_ROM && !(regs[0x86] & 2) && regs[0x06] < (ENGINE_LEN >> 8);
+        const uint8_t* const fine = fine_rom && (regs[7] >= FINE_MIN_DELTA || engine) && rom - pcm_rom < max_addr ? fine_rom + (rom - pcm_rom) * 4 : 0;
 #endif
 
         // The channel is played in runs without any test inside: up to the end bank, or up to

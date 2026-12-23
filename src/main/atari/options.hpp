@@ -92,6 +92,8 @@
                     journal's STMODE line says whether it applies. Never tried on real hardware.
       pcm_raw   0   68060 build: 1 = the drum samples are played as they are, with some hiss,
                     instead of being cleaned once at start-up (hwaudio/segapcm.cpp).
+      engine_soft 0 68060 build: 1 = the car engine is played without its hiss (above about
+                    2 kHz). 0 = as on the arcade machine. Not with pcm_raw=1.
       stpump    0   with vsync on a 68040/68060: screen writes of a picture spread over the next
                     picture's drawing, N longs at a time (1..16), to hide the ST-RAM bus behind
                     the computation (atari/stpump.hpp). 0 = off. Real hardware only can show a gain.
@@ -147,6 +149,7 @@ struct AtariOptions
 #endif
 #ifdef PCMFIN
     int pcm_raw;                          // 1: drum samples not cleaned at start-up (hwaudio/segapcm.cpp)
+    int engine_soft;                      // 1: car engine without its hiss (same place)
 #endif
 };
 

@@ -173,6 +173,7 @@ void atari_load_options(const char* filename)
 #endif
 #ifdef PCMFIN
         else if (!strcmp(key, "pcm_raw"))      set_int(&atari_opt.pcm_raw,      val, 0, 1);
+        else if (!strcmp(key, "engine_soft"))  set_int(&atari_opt.engine_soft,  val, 0, 1);
 #endif
         else if (!strcmp(key, "vrate"))
         {

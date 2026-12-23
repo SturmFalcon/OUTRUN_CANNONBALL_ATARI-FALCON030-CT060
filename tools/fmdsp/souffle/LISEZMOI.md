@@ -28,3 +28,11 @@ Reste : le repliement de la FM elle-même (faible, sous la batterie), non trait�
 Vérifications : vitesse identique avant / après, 27,6 ms par image, 0 en retard [H] ; ordres envoyés
 au son identiques ; vrai code 68k = modèle à l'arrondi près ; CB030 (779016a4) et CLASSIQUE=1
 (7448b012) inchangés. Pas encore écouté par STurm ni essayé sur le vrai CT60.
+
+## Le moteur (23 h 15)
+
+STurm entend encore du souffle après cette correction. Mesuré son par son (`src.py`) : le bruit
+continu entre 2 et 6 kHz vient de l'échantillon du moteur (banque 1, 0x000-0x6FF, en boucle), 10 dB
+au-dessus de tous les autres sons. Il est ainsi sur la borne. `engine_soft=1` le coupe vers 2 kHz :
+effets et batterie passent de -35 / -34 dB à -44 / -45 dB (2-4 / 4-6 kHz, médiane, vrai code) [SIM].
+0 par défaut, en attendant l'avis de STurm. `ren3.cpp` : VAR=0 normal, 1 moteur adouci, 2 sans moteur.

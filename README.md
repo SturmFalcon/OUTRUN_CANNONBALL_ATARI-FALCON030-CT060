@@ -210,6 +210,7 @@ Each option is described in [`outrun.ini.example`](outrun.ini.example).
 | `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, at 60 pictures/s only: the picture is written into the screen on display, behind the beam (a little faster). Never tried on a real machine: back to 0 if the picture tears |
 | `st_buffer` | 0 / 1 | 0 | `CB060.TOS`: 1 = if the CT60's MMU settings make the processor wait for every write to the screen, let it go on computing meanwhile; put back when the game ends. Never tried on a real machine |
 | `pcm_raw` | 0 / 1 | 0 | `CB060.TOS`: 1 = the drum samples are played as before, with some hiss, instead of being cleaned once at start-up |
+| `engine_soft` | 0 / 1 | 0 | `CB060.TOS`: 1 = the car engine is played without its hiss (above about 2 kHz); 0 = as on the arcade machine. No effect with `pcm_raw=1` |
 | `cadence` | 0..4 | 0 | Game steps between two frames: 0 = auto, 1 = 30 fps, 2 = 15, 3 = 10, 4 = 7.5 |
 | `fps` | 0, 10..30 | 0 | Steady picture rate in between (e.g. 25 or 20), replaces `cadence`; the game slows down if the machine cannot draw that many |
 | `sound` | 0 / 1 / 2 | 2 | 0 = silent, 1 = sound always synthesised, 2 = sound only when CPU time is left |

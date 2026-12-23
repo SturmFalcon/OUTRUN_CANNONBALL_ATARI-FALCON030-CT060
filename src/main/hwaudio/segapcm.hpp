@@ -37,6 +37,7 @@ public:
 #endif
 #ifdef PCMFIN
     void init_fine();
+    void soften_engine();
 #endif
 
 private:
