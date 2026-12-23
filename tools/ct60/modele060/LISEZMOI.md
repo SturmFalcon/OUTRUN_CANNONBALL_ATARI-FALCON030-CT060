@@ -160,3 +160,25 @@ Moyennes des six scènes, ms par image, [SIM] (bloquant = chaque écriture en ST
 - [H] coût total 29,9 ms (29,6 avant) : conversion +1,2, le reste -0,9. Hatari ne lance qu'une instruction à la
   fois à 28 MHz et compte la mémoire presque gratuite, C2PXOR y perd. [HYPOTHÈSE] le vrai CT60 suit le modèle.
 - Exactitude : 0 image différente [SIM] (mêmes séries), 0 fausse sur 500 [H].
+
+## Hors de l'image : couleurs renumérotées, son, 2026-12-23 07:50 (Paris)
+
+Même branche. ms par image, [SIM] :
+
+| version | six scènes | six scènes jamais vues par les réglages | à 60 images/s | bloquant |
+|---|---|---|---|---|
+| C2PXOR (plus haut) | 12,33 | 12,35 | 12,54 | 12,80 |
+| + PENS_MOVE, ancienne table de numéros | 12,29 | 12,26 | - | - |
+| + PENS_MOVE, table réapprise | 12,14 | 12,04 | 12,19 | 12,62 |
+
+- PENS_MOVE : 60 % des couleurs ne recevaient pas le numéro qui coûte le moins d'écritures, une autre l'occupait
+  encore. Dès qu'il se libère, la couleur y passe, une par image au plus et pendant les attentes. La table
+  réapprise seule ne rapportait rien (12,40 contre 12,35 sur les scènes neuves) : elle ne sert qu'avec PENS_MOVE.
+  Ramasser les numéros libres plus tôt (PENS_GC=40) perd un peu.
+- SNDPAIR : quand le DSP a ses deux registres vides (ISR bit 2), deux mots de son partent pour une seule question.
+  [H] 1309 ms de son contre 1326 pour 804 pas, 0 coupure. Gain attendu sur le vrai CT60 environ 0,1 ms par pas
+  [estimation], jamais entendu sur la machine.
+- Logique du jeu 1,36 ms par pas, sans point chaud (le plus gros, do_sprite, 0,17).
+- Sans aucun temps d'attente pour préparer les sprites, l'image à 60 images/s passe de 12,5 à 14,0 ms (avant PENS_MOVE).
+- Exactitude : 0 image différente sur 4 x 1500, 1600 sur 15 étapes, 450 en pause, 750 au menu [SIM].
+  [H] 29,9 ms, pire 65 ms, inchangé. PRG par défaut inchangé (md5 7448b012).

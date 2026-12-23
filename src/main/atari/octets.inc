@@ -68,7 +68,8 @@ static void collect()
         if (!freed[p]) continue;
         pen_used[p] = false;
         pens--;
-        (pen_is_shade[p] ? pen_shaded : pen_lit)[pen_rgb[p]] = NONE;
+        uint8_t* const t = pen_is_shade[p] ? pen_shaded : pen_lit;
+        if (t[pen_rgb[p]] == p) t[pen_rgb[p]] = NONE;       // (it may have moved to another pen)
         g_dark[p] = NONE;
     }
     for (int p = 0; p < 256; p++) if (g_dark[p] != NONE && freed[g_dark[p]]) g_dark[p] = NONE;
@@ -80,12 +81,6 @@ static void collect()
 #ifndef PENS_GC                 // pens in use before the search starts
 #define PENS_GC 176
 #endif
-void e256_idle()
-{
-    if (!g_e256 || drawing || pens < PENS_GC || g_pen_now - gc_pic < 8) return;
-    for (int i = 0; i < SHEETS; i++) if (!known[i]) { scan(i, 8); return; }
-    collect();
-}
 
 // Which free pen? A long of the screen holds two of the eight bitplanes: where a pen takes the
 // place of another one, only the longs of the planes that differ need writing. octets_pens.inc
@@ -137,6 +132,64 @@ static uint8_t new_pen(uint16_t c, bool shade, uint32_t e)     // e: the index i
     g_dark[p] = shade ? (uint8_t)p : (uint8_t)NONE;
     load(p, c);
     return (uint8_t)p;
+}
+
+#ifdef PENS_MOVE
+// [-DPENS_MOVE] A colour seldom gets the pen that suits it (pen_wish): another one, often no longer
+// to be seen, still has it. When it is free at last the colour moves there, one per picture and
+// while the game waits: the next pictures are drawn with the new pen, the old one goes away with
+// the last screen that shows it. Nothing changes to the eye, both have the same colour.
+uint32_t g_pens_moved = 0;
+static void move_pen(int p, int w)
+{
+    const uint16_t c = pen_rgb[p];
+    const bool shade = pen_is_shade[p];
+    pen_used[w] = true;
+    pens++;
+    pen_rgb[w] = c;
+    pen_is_shade[w] = shade;
+    pen_entry[w] = pen_entry[p];
+    g_pen_pic[w] = g_pen_now;
+    (shade ? pen_shaded : pen_lit)[c] = (uint8_t)w;
+    g_dark[w] = shade ? (uint8_t)w : g_dark[p];
+    load(w, c);
+    if (shade) { for (int q = 0; q < 256; q++) if (g_dark[q] == p) g_dark[q] = NONE; }
+    for (int e = 0; e < E256_ENTRIES; e++)
+        if (g_pen[e] == p)
+        {
+            g_pen[e] = (uint8_t)w;
+            g_pal_ver[e >> 3]++;
+            if (e < 0x400 || (e >= 0x780 && e < 0x800)) g_back_ver++;
+        }
+    g_pens_moved++;
+}
+
+static bool move_one()
+{
+    static uint32_t done_pic = 0;
+    if (done_pic == g_pen_now) return false;
+    done_pic = g_pen_now;
+    for (int p = 1; p < NONE; p++)
+    {
+        if (!pen_used[p] || g_pen_now - g_pen_pic[p] > 2) continue;
+        if ((pen_is_shade[p] ? pen_shaded : pen_lit)[pen_rgb[p]] != p) continue;    // already moving out
+        const int w = pen_wish[pen_entry[p]];
+        if (!w || w == p || pen_used[w]) continue;
+        move_pen(p, w);
+        return true;
+    }
+    return false;
+}
+#endif
+
+void e256_idle()
+{
+#ifdef PENS_MOVE
+    if (g_e256 && !drawing && move_one()) return;
+#endif
+    if (!g_e256 || drawing || pens < PENS_GC || g_pen_now - gc_pic < 8) return;
+    for (int i = 0; i < SHEETS; i++) if (!known[i]) { scan(i, 8); return; }
+    collect();
 }
 
 uint8_t e256_need(uint32_t e)
