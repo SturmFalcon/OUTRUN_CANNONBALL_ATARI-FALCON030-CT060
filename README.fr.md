@@ -215,6 +215,7 @@ Chaque option est décrite dans [`outrun.ini.example`](outrun.ini.example) (en a
 | `road_hres` | 0 / 1 | 0 | Route calculée en demi-résolution horizontale (+5 %) ; sans effet dans `CB060.TOS`, où la route est toujours complète |
 | `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, à 60 images/s seulement : l'image est écrite dans l'écran affiché, derrière le faisceau (un peu plus rapide). Jamais essayé sur une vraie machine : revenir à 0 si l'image se déchire |
 | `st_buffer` | 0 / 1 | 0 | `CB060.TOS` : 1 = si les réglages du MMU du CT60 font attendre le processeur à chaque écriture à l'écran, le laisser calculer pendant ce temps ; remis en place à la fin du jeu. Jamais essayé sur une vraie machine |
+| `read_ahead` | 0 / 1 / 2 / 4 / 8 | 0 | `CB060.TOS`, écran VGA 256 couleurs : nombre de lignes lues d'avance avant d'être écrites à l'écran. Même image. Plus rapide ou plus lent selon la machine, à mesurer sur un vrai CT60 |
 | `pcm_raw` | 0 / 1 | 0 | `CB060.TOS` : 1 = les sons de batterie sont joués comme avant, avec un peu de souffle, au lieu d'être nettoyés une fois au démarrage |
 | `engine_soft` | 0 / 1 | 0 | `CB060.TOS` : 1 = le moteur de la voiture est joué sans son souffle (au-dessus de 2 kHz environ) ; 0 = comme sur la borne. Sans effet avec `pcm_raw=1` |
 | `sound_rate` | 12300 / 16400 | 16400 | `CB060.TOS` : 16400 = musique et bruitages calculés et joués à 16 390 échantillons par seconde au lieu de 12 292, donc plus d'aigus (jusqu'à 8,2 kHz au lieu de 6,1). Il faut `fm_dsp=1` et `mod=0`, sinon 12300 |

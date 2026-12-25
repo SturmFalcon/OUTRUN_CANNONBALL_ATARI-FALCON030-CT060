@@ -90,6 +90,9 @@
       st_buffer 0   68060 build: 1 = if the MMU makes the processor wait for each write to the
                     screens, let it go on computing (atari/stmode.inc); put back at the end. The
                     journal's STMODE line says whether it applies. Never tried on real hardware.
+      read_ahead 0  68060 build, 256-colour VGA screen: 1, 2, 4 or 8 = that many rows are read into the
+                    cache before they are written to the screen (atari/octets.inc). Faster or slower
+                    depending on what a read does behind pending screen writes: to be measured.
       pcm_raw   0   68060 build: 1 = the drum samples are played as they are, with some hiss,
                     instead of being cleaned once at start-up (hwaudio/segapcm.cpp).
       engine_soft 0 68060 build: 1 = the car engine is played without its hiss (above about
@@ -149,6 +152,9 @@ struct AtariOptions
 #endif
 #ifdef MODE_ST
     int st_buffer;                        // 1: screen writes go through the 68060's write buffer (atari/stmode.inc)
+#endif
+#ifdef C2PBLOC
+    int read_ahead;                       // rows read before they are converted, 0 = none (atari/octets.inc)
 #endif
 #ifdef PCMFIN
     int pcm_raw;                          // 1: drum samples not cleaned at start-up (hwaudio/segapcm.cpp)

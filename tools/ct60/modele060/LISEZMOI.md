@@ -315,3 +315,45 @@ par pas de jeu, sans logique ni son. Tout [SIM], ms par image.
   coûtent, pas les instructions. Début d'aplat écrit non aligné, en C : 16,65.
 - Exactitude : 0 image différente (4 x 600, 15 étapes 1600, pause 450, menu 750). CB030 inchangé (779016a4).
 - [H] VGA 28,3 à 27,6 ms, RGB 31,1 ; `vrate=30` : 30 images/s tenues dans Hatari sur la première étape.
+
+## Nouvelle passe et revue des techniques, 2026-12-26 (Paris)
+
+STurm, 26/12 00:16 : « Et regagne encore en vitesse, repasse en revue toutes les techniques connues ». Tout [SIM] sauf
+mention. Nouvelle mesure, plus large : `large.sh REPOS TAG` (trois conduites entières, une image sur 25, 324 images ;
+REPOS = tours de temps libre, 30 à 60 images/s, 100 à 30). Point de départ : 10,29 ms en moyenne, 16,50 pour les 10 %
+les plus lourdes. Une image attend la mémoire 3,6 ms et la ST-RAM 1,2 ms ; mauvais sauts 0,75 ms.
+
+| essai de cette passe | moyenne | 10 % lourdes | verdict |
+|---|---|---|---|
+| départ (R=30 / R=100) | 10,29 / 10,18 | 16,50 / 16,11 | |
+| sprites gardés par ligne, zooms à venir devinés | 10,31 / 10,20 | 16,33 / 15,94 | écarté |
+| temps libre 2,5 fois moins cher | 10,28 / 10,27 | 16,43 / 16,34 | écarté |
+| 4 lignes lues d'avance (`read_ahead=4`) | 10,26 / 10,16 | 16,18 / 15,83 | réglage, éteint |
+
+- `read_ahead` : le gain dépend d'un point non mesuré du CT60. Scènes lourdes, sans / avec : 16,40 / 16,22 si une
+  lecture hors cache attend TOUTES les écritures en attente. Une variante proche (sans C2PAHEAD) donne 16,14 contre
+  16,41 dans ce cas, mais 16,05 contre 15,66 si la lecture n'attend que l'écriture en cours, et 18,94 contre 18,79 si
+  chaque écriture bloque. D'où un réglage à comparer sur la machine, et non un défaut.
+- Route : 48 à 54 % des lignes ont la même géométrie qu'à l'image d'avant, 42 à 47 % sont identiques. Rien à en tirer :
+  les sprites ont été dessinés par-dessus, et ROUTE_ECART (même idée côté écran) perdait déjà.
+
+| technique connue | état | mesure ou raison |
+|---|---|---|
+| suivi des modifications par écran, delta | en service | C2PXOR, ECRANS6 |
+| lire avant d'écrire à l'écran | en service | C2PAHEAD : -1,4 ms |
+| sprites prêts d'avance en Fast-RAM | en service | SPRCACHE |
+| route par morceaux unis, assembleur | en service | ROUTEPLATS, ROUTE_ASM |
+| ciel et texte redessinés seulement s'ils changent | en service | CIELFIXE, TEXTE_GARDE |
+| son calculé par le DSP | en service | SNDDSP |
+| écriture derrière le faisceau | réglage `beam=1`, éteint | -0,5 ms, à juger sur la machine |
+| mode d'accès du MMU | réglage `st_buffer=1`, éteint | jusqu'à -2,4 ms si le CT60 est en mode 2 |
+| défilement par l'adresse Videl | écarté | route et décor bougent autrement à chaque ligne |
+| palettes par bandes, cycle de couleurs | écarté | essai/bandepal-rejete-2312 |
+| dessin par bandes de 4 ou 8 lignes | écarté | plus lent |
+| MOVE16 | écarté | 0,2 ms au plus, sur les aplats [estimation] |
+| FPU pour zooms et remplissages | écarté | 0,03 ms [estimation] |
+| BLiTTER, DSP pour l'image | non essayé en vrai | passent par la ST-RAM ou le port hôte, plus lents que le 060 ; à mesurer [HYPOTHÈSE] |
+| sprites compilés (une suite d'instructions par forme) | non essayé | plus de mémoire à lire que les points, or c'est elle qui freine [HYPOTHÈSE] |
+| décor sans sprite converti dès qu'il est dessiné | non essayé | 0,3 ms au mieux [estimation], gros remaniement |
+| GCC 13 | écarté | 1 à 2 % |
+

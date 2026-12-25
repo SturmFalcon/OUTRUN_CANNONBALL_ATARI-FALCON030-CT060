@@ -191,6 +191,12 @@ void atari_load_options(const char* filename)
 #ifdef MODE_ST
         else if (!strcmp(key, "st_buffer"))    set_int(&atari_opt.st_buffer,    val, 0, 1);
 #endif
+#ifdef C2PBLOC
+        else if (!strcmp(key, "read_ahead"))   {
+            set_int(&atari_opt.read_ahead, val, 0, 8);
+            while (atari_opt.read_ahead & (atari_opt.read_ahead - 1)) atari_opt.read_ahead--;    // a power of two
+        }
+#endif
 #ifdef PCMFIN
         else if (!strcmp(key, "pcm_raw"))      set_int(&atari_opt.pcm_raw,      val, 0, 1);
         else if (!strcmp(key, "engine_soft"))  set_int(&atari_opt.engine_soft,  val, 0, 1);

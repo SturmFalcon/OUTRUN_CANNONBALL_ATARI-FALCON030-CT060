@@ -1,0 +1,2 @@
+# lourd.sh TAG... : six passages lourds, ms par image (rendu / ecran / total)
+cd /home/user/w/m; for t in "$@"; do for s in "534 552 0" "1808 1822 0" "1978 1990 2" "3500 3520 2" "3296 3306 0" "700 720 2"; do echo $t $s ${PAS:-1}; done; done | DS=H xargs -P4 -L1 bash run.sh | awk '{split($1,a,"[_.]");k=a[2];r[k]+=$3;e[k]+=$5;s[k]+=$7;n[k]++;d[k]=d[k]" "$7} END{for(k in r)printf "%-6s rendu %.2f ecran %.2f total %.2f :%s\n",k,r[k]/n[k],e[k]/n[k],s[k]/n[k],d[k]}'

@@ -369,6 +369,41 @@ void e256_begin(int i, uint8_t* screen)
 #endif
 }
 
+#ifdef C2PBLOC
+// [-DC2PBLOC, read_ahead=n in outrun.ini] A read that is not in the cache waits until the ST-RAM has taken all that was written
+// to it. So of the n rows to come, those to be converted whole (the picture, and what the screen
+// shows) are read into the cache in one go, before the first of them is written; nothing waits then.
+// C2PAHEAD does the same two groups at a time. Model, ms per picture in heavy scenes, without / with
+// n = 4: 16.41 / 16.2 if a read waits for ALL pending writes, 15.7 / 16.0 if only for the one under way.
+void e256_ahead(int row, int n)
+{
+    for (; n > 0; n--, row++)
+    {
+        uint32_t cols = cur->dirty[row];
+        const uint8_t* a = g_px8 + g_row_src[row] * S16_WIDTH;
+        const uint8_t* b = cur->sh + row * S16_WIDTH;
+        if (cols == 0xFFFFF)
+        {
+            int k = COLS / 4;
+            __asm__ volatile (
+                "1:  tst.b   (%0)        \n"
+                "    tst.b   (%1)        \n"
+                "    tst.b   16(%0)      \n"
+                "    tst.b   16(%1)      \n"
+                "    tst.b   32(%0)      \n"
+                "    tst.b   32(%1)      \n"
+                "    tst.b   48(%0)      \n"
+                "    tst.b   48(%1)      \n"
+                "    lea     64(%0),%0   \n"
+                "    lea     64(%1),%1   \n"
+                "    subq.l  #1,%2       \n"
+                "    bne.s   1b          \n"
+                : "+a" (a), "+a" (b), "+d" (k) : : "cc");
+        }
+    }
+}
+#endif
+
 void e256_row8(const uint8_t* px, int row, uint32_t cols)
 {
     uint8_t* sh = cur->sh + row * S16_WIDTH;

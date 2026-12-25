@@ -209,6 +209,7 @@ Each option is described in [`outrun.ini.example`](outrun.ini.example).
 | `road_hres` | 0 / 1 | 0 | Road computed at half horizontal resolution (+5 %); no effect in `CB060.TOS`, where the road is always complete |
 | `beam` | 0 / 1 | 0 | `CB060.TOS`, VGA, at 60 pictures/s only: the picture is written into the screen on display, behind the beam (a little faster). Never tried on a real machine: back to 0 if the picture tears |
 | `st_buffer` | 0 / 1 | 0 | `CB060.TOS`: 1 = if the CT60's MMU settings make the processor wait for every write to the screen, let it go on computing meanwhile; put back when the game ends. Never tried on a real machine |
+| `read_ahead` | 0 / 1 / 2 / 4 / 8 | 0 | `CB060.TOS`, 256-colour VGA screen: how many rows are read ahead before being written to the screen. Same picture. Faster or slower depending on the machine, to be measured on a real CT60 |
 | `pcm_raw` | 0 / 1 | 0 | `CB060.TOS`: 1 = the drum samples are played as before, with some hiss, instead of being cleaned once at start-up |
 | `engine_soft` | 0 / 1 | 0 | `CB060.TOS`: 1 = the car engine is played without its hiss (above about 2 kHz); 0 = as on the arcade machine. No effect with `pcm_raw=1` |
 | `sound_rate` | 12300 / 16400 | 16400 | `CB060.TOS`: 16400 = music and sound effects computed and played at 16,390 samples per second instead of 12,292, hence more treble (up to 8.2 kHz instead of 6.1). Needs `fm_dsp=1` and `mod=0`, 12300 otherwise |

@@ -723,6 +723,9 @@ static void draw_frame256(uint16_t* pixels, int buffer, uint8_t* screen, int str
         if (in_place && !(r & 7)) beam_row(r);
 #endif
 #ifdef OCTETS
+#ifdef C2PBLOC
+        if (atari_opt.read_ahead && !(r % atari_opt.read_ahead)) e256_ahead(r, atari_opt.read_ahead);
+#endif
         static uint8_t line[S16_WIDTH] __attribute__((aligned(4)));
         const uint8_t* px = g_px8 + g_row_src[r] * S16_WIDTH;
         if (pause_engine || g_quit_confirm) { narrow8(line, over + r * S16_WIDTH); px = line; }

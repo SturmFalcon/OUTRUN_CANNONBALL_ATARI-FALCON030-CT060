@@ -32,6 +32,7 @@ void e256_forget(int buffer);                                   // (its content 
 // ... then every row (cols: the 16-pixel columns that may have changed), ...
 void e256_row(const uint16_t* px, int row, uint32_t cols);
 #ifdef OCTETS
+void e256_ahead(int row, int n);
 void e256_row8(const uint8_t* px, int row, uint32_t cols);      // the same with pens (octets.hpp)
 uint16_t e256_rgb(uint8_t pen);
 bool e256_check8(const uint8_t* px, int row, const uint8_t* screen);

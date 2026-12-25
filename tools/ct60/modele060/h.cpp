@@ -115,11 +115,11 @@ int main(int ac,char**av){ // h N0 N1 conduite pas [dump]
     if(getenv("SAUTE")&&(frame/pas)%50>3) continue;
     if(getenv("PAUSE")){ pause_engine=(frame/20)%7==3; g_quit_confirm=(frame/20)%7==5; }
     if(getenv("MENU")){ extern int8_t g_text_dx[28]; extern int g_text_scroll_top,g_text_scroll_bot,g_text_scroll_y; const int k=(frame/pas)%64; const bool on=(frame/200)&1; for(int i=0;i<28;i++) g_text_dx[i]=on&&(i&1)?k-32:0; g_text_scroll_top=on&&k>20?5:-1; g_text_scroll_bot=on&&k>20?22:-1; g_text_scroll_y=on&&k>20?(k&7):0; }
-    int m=frame>n0&&!lg; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
+    int m=frame>n0&&!lg&&!getenv("MIDLE"); static int ech=getenv("ECH")?atoi(getenv("ECH")):0; if(ech&&frame%ech!=7%ech) m=0; if(m) {m_deb(); m_compose();} video.prepare_frame(); if(m) m_c2p(); const uint16_t*px=video.pixels; video.render_frame(); if(m) m_fin();
     if(fe){ if(oroad.stage_lookup_off!=vue||frame%600==0){fprintf(stderr,"pas %d etape %d etat %d pos %lx\n",frame,(int)oroad.stage_lookup_off,(int)outrun.game_state,(unsigned long)oroad.road_pos>>16); vue=oroad.stage_lookup_off;}
       const int w=(frame/pas)%50; if(frame>300&&(w==0||w==3)){ const uint16_t*s=decode(phys); fwrite(px,2,320*224,fe); fwrite(s+8*320,2,320*224,fe);} }
 #ifdef SPRCACHE
-    { static int nb=getenv("REPOS")?atoi(getenv("REPOS")):400; for(int i=0;i<nb;i++){ sprcache::idle(); e256_idle(); } }
+    { static int nb=getenv("REPOS")?atoi(getenv("REPOS")):400; static int mi=getenv("MIDLE")?atoi(getenv("MIDLE")):0; if(mi&&frame>n0){m_deb();m_compose();if(mi==2)m_c2p();} for(int i=0;i<nb;i++){ sprcache::idle(); e256_idle(); } if(mi&&frame>n0){m_c2p();m_fin();} }
 #endif
 
     { static int df=getenv("DUMPF")?atoi(getenv("DUMPF")):-1; if(frame==df){ FILE*q=fopen(getenv("DUMPN"),"wb"); fwrite(decode(phys),2,320*240,q);
