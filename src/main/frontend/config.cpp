@@ -341,6 +341,8 @@ void Config::load()
 #endif
 #ifdef SOUND_RATE
     sound.rate        = SOUND_RATE; // -DSOUND_RATE=6258 for a cheaper, lo-fi mix
+#elif defined(SNDDSP)
+    sound.rate        = 16380; // outrun.ini sound_rate, see atari_load_options()
 #else
     sound.rate        = 12300; // the Falcon plays DMA rate code 1 ("12517 Hz") at 25.175 MHz/2048 = 12292 Hz: 12300 = 410 samples per 1/30 s keeps music tempo and pitch right [RCT60 CB-SND2: 300 steps 9992-10015 ms, was 10133-10208]. Hatari plays 12517 (1.9 % fast there)
 #endif

@@ -39,6 +39,10 @@ class FmDsp
 {
 public:
     FmDsp() : running(false), broken(false), full_sync(false), dirty_ops(0), dirty_ch(0), prev_frames(0), queued(0) {}
+#ifdef SNDDSP
+    // Is there a DSP, and free? (Nothing is loaded.)
+    static bool available();
+#endif
     // Loads the DSP program and sends it the YM2151 tables. False if there is no DSP, it is
     // in use or does not answer (then never tried again).
     bool start();

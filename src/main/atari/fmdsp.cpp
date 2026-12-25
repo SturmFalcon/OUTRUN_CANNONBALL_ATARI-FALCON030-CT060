@@ -109,6 +109,16 @@ static void dac_from_dsp(bool on)
 #define dac_from_dsp(on)
 #endif
 
+#ifdef SNDDSP
+bool FmDsp::available()
+{
+    long snd = 0;
+    if (Getcookie(C__SND, &snd) != C_FOUND || !(snd & SND_DSP) || Dsp_Lock() != 0) return false;
+    Dsp_Unlock();
+    return true;
+}
+#endif
+
 bool FmDsp::start()
 {
     if (running) return true;

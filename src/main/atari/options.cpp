@@ -10,6 +10,7 @@
 #include "atari/options.hpp"
 #ifdef SNDDSP
 #include "frontend/config.hpp"
+#include "atari/fmdsp.hpp"
 #endif
 
 AtariOptions atari_opt = { 1, 0, 1, 100, 0, 0, 0, 2, 1, 0, 1, 2, 0, 0, 1,
@@ -115,6 +116,21 @@ static void set_joy(int* dst, const char* text)
     if (any) *dst = bits;
 }
 
+#ifdef SNDDSP
+// 16380 = 546 samples per 1/30 s: the DAC runs at 25.175 MHz / 256 / 6 = 16390 Hz
+enum { SOUND_RATE_LOW = 12300, SOUND_RATE_HIGH = 16380 };
+#endif
+
+// Only the DSP can compute the sound at the high rate: without it, if another program holds it
+// or if a .mod may take it, the sound goes back to the low one.
+static void check_sound_rate()
+{
+#ifdef SNDDSP
+    if (config.sound.rate == SOUND_RATE_HIGH && (!atari_opt.fm_dsp || atari_opt.mod || !fmdsp.available()))
+        config.sound.rate = SOUND_RATE_LOW;
+#endif
+}
+
 // Reads outrun.ini (see options.hpp for the keys). Unknown keys are ignored; a missing file
 // leaves every default in place.
 void atari_load_options(const char* filename)
@@ -125,6 +141,7 @@ void atari_load_options(const char* filename)
     FILE* f = fopen(filename, "r");
     if (!f)
     {
+        check_sound_rate();
         build_rows(atari_opt.vscale);
         return;
     }
@@ -178,8 +195,7 @@ void atari_load_options(const char* filename)
         else if (!strcmp(key, "pcm_raw"))      set_int(&atari_opt.pcm_raw,      val, 0, 1);
         else if (!strcmp(key, "engine_soft"))  set_int(&atari_opt.engine_soft,  val, 0, 1);
 #ifdef SNDDSP
-        // 16380 = 546 samples per 1/30 s: the DAC runs at 25.175 MHz / 256 / 6 = 16390 Hz
-        else if (!strcmp(key, "sound_rate"))   config.sound.rate = atoi(val) >= 14000 ? 16380 : 12300;
+        else if (!strcmp(key, "sound_rate"))   config.sound.rate = atoi(val) >= 14000 ? SOUND_RATE_HIGH : SOUND_RATE_LOW;
 #endif
 #endif
         else if (!strcmp(key, "vrate"))
@@ -196,10 +212,7 @@ void atari_load_options(const char* filename)
         }
     }
     fclose(f);
-#ifdef SNDDSP
-    // Only the DSP can compute the sound that fast: without it, or if a .mod may take it, 12300.
-    if (!atari_opt.fm_dsp || atari_opt.mod) config.sound.rate = 12300;
-#endif
+    check_sound_rate();
     build_rows(atari_opt.vscale);
 }
 
