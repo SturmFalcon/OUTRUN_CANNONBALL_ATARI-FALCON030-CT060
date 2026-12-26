@@ -376,3 +376,7 @@ copyback, CACR A0808000 (tampon d'écriture actif). `calage/cal.cpp` rejoue ces 
   écran 320 points 256 couleurs lit 320 octets par ligne : 42 est le plus probable [HYPOTHÈSE], le modèle comptait 56.
 - Avec miss=10, push=3, st=42 : 8,8 ms par image en moyenne au lieu de 10,2, sans logique ni son. Mais la conversion vers la
   Fast-RAM (H) sort à 13,6 ms contre 18,0 en vrai, et la conversion 640x480 9 % trop vite : compter jusqu'à 25 % de plus.
+- [H] Hatari, 400 images : VGA 27,7 à 28,0 ms (sa mémoire est presque gratuite, lire d'avance n'y rapporte rien), RGB 31,3,
+  aucune image en retard. CB030 (779016a4) et CLASSIQUE=1 (7448b012) inchangés.
+- Hatari peut planter en RGB au changement de mode (son propre affichage, `ConvGen_Convert`, y compris avec un programme
+  d'avant cette passe) : lancer avec `--borders false`.
