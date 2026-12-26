@@ -373,8 +373,7 @@ void e256_begin(int i, uint8_t* screen)
 // [-DC2PBLOC, read_ahead=n in outrun.ini] A read that is not in the cache waits until the ST-RAM has taken all that was written
 // to it. So of the n rows to come, those to be converted whole (the picture, and what the screen
 // shows) are read into the cache in one go, before the first of them is written; nothing waits then.
-// C2PAHEAD does the same two groups at a time. Model, ms per picture in heavy scenes, without / with
-// n = 4: 16.41 / 16.2 if a read waits for ALL pending writes, 15.7 / 16.0 if only for the one under way.
+// It replaces C2PAHEAD, which does the same two groups at a time.
 void e256_ahead(int row, int n)
 {
     for (; n > 0; n--, row++)

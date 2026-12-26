@@ -1,0 +1,2 @@
+# cal.sh [reglages] : ms predits par le modele. cal.cpp + c2p060.S (ISOBENCH, projet CyberR) + truecolor_asm.S, compiles comme dans mkv.sh
+cd /home/user/w/cal; for t in A B C G H c m f p q; do echo $t; done | xargs -P3 -I{} sh -c 'mkdir -p r{} && cd r{} && QEMU_CPU=m68040 ../../q/qemu-8.2.2/b/qemu-m68k -plugin file=../../m/cc060.so,sym=../cal.sym,o=r.txt,oi=r.img'$1' ../cal {} >s.txt 2>&1; awk "{s+=\$2+\$3} END{printf \"{} %.2f\n\", s/89150}" r.img' | sort | tr '\n' ' '; echo

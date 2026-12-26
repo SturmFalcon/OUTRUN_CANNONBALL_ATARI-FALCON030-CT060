@@ -328,25 +328,26 @@ les plus lourdes. Une image attend la mémoire 3,6 ms et la ST-RAM 1,2 ms ; mauv
 | départ (R=30 / R=100) | 10,29 / 10,18 | 16,50 / 16,11 | |
 | sprites gardés par ligne, zooms à venir devinés | 10,31 / 10,20 | 16,33 / 15,94 | écarté |
 | temps libre 2,5 fois moins cher | 10,28 / 10,27 | 16,43 / 16,34 | écarté |
-| 4 lignes lues d'avance (`read_ahead=4`) | 10,26 / 10,16 | 16,18 / 15,83 | réglage, éteint |
+| 4 lignes lues d'avance (`read_ahead=4`), à la place de C2PAHEAD | 10,18 / 10,08 | 16,16 / 15,82 | gardé |
 
-- `read_ahead` : le gain dépend d'un point non mesuré du CT60. Scènes lourdes, sans / avec : 16,40 / 16,22 si une
-  lecture hors cache attend TOUTES les écritures en attente. Une variante proche (sans C2PAHEAD) donne 16,14 contre
-  16,41 dans ce cas, mais 16,05 contre 15,66 si la lecture n'attend que l'écriture en cours, et 18,94 contre 18,79 si
-  chaque écriture bloque. D'où un réglage à comparer sur la machine, et non un défaut.
+- `read_ahead` (C2PBLOC) : gagne si une lecture hors cache attend TOUTES les écritures en attente, perd 0,4 ms si elle
+  n'attend que l'écriture en cours, 0,15 ms si chaque écriture bloque. Les mesures du vrai CT60 désignent le premier cas,
+  voir « Calage » plus bas. Avec le modèle calé : scènes lourdes 14,11 à 13,99, 10 % lourdes 13,97 à 13,81, moyenne
+  inchangée (8,79 / 8,81). Petit gain, seulement là où il compte. `read_ahead=0` : aucune lecture d'avance.
+- Exactitude : 0 image différente (4 x 1500, 15 étapes 1600, pause 450, menu 750, réglages VGA et RGB).
 - Route : 48 à 54 % des lignes ont la même géométrie qu'à l'image d'avant, 42 à 47 % sont identiques. Rien à en tirer :
   les sprites ont été dessinés par-dessus, et ROUTE_ECART (même idée côté écran) perdait déjà.
 
 | technique connue | état | mesure ou raison |
 |---|---|---|
 | suivi des modifications par écran, delta | en service | C2PXOR, ECRANS6 |
-| lire avant d'écrire à l'écran | en service | C2PAHEAD : -1,4 ms |
+| lire avant d'écrire à l'écran | en service | C2PAHEAD : -1,4 ms ; puis C2PBLOC, 4 lignes à la fois |
 | sprites prêts d'avance en Fast-RAM | en service | SPRCACHE |
 | route par morceaux unis, assembleur | en service | ROUTEPLATS, ROUTE_ASM |
 | ciel et texte redessinés seulement s'ils changent | en service | CIELFIXE, TEXTE_GARDE |
 | son calculé par le DSP | en service | SNDDSP |
 | écriture derrière le faisceau | réglage `beam=1`, éteint | -0,5 ms, à juger sur la machine |
-| mode d'accès du MMU | réglage `st_buffer=1`, éteint | jusqu'à -2,4 ms si le CT60 est en mode 2 |
+| mode d'accès du MMU | réglage `st_buffer=1`, sans objet | le CT60 de STurm est déjà en mode 0, tampon d'écriture actif [RCT60] |
 | défilement par l'adresse Videl | écarté | route et décor bougent autrement à chaque ligne |
 | palettes par bandes, cycle de couleurs | écarté | essai/bandepal-rejete-2312 |
 | dessin par bandes de 4 ou 8 lignes | écarté | plus lent |
@@ -357,3 +358,21 @@ les plus lourdes. Une image attend la mémoire 3,6 ms et la ST-RAM 1,2 ms ; mauv
 | décor sans sprite converti dès qu'il est dessiné | non essayé | 0,3 ms au mieux [estimation], gros remaniement |
 | GCC 13 | écarté | 1 à 2 % |
 
+### Calage du modèle sur de vraies mesures du CT60
+
+Deux journaux du vrai CT60 existaient déjà : STOVL (CB-STOVL-RCT60-02, 17/11) et ISOBENCH 0.1 (projet CyberR). DEFIL 1.1 à
+1.3a (CyberR, 3 au 5/11) donne aussi le réglage du MMU : pages de la ST-RAM en CM=0 (écriture directe), Fast-RAM en
+copyback, CACR A0808000 (tampon d'écriture actif). `calage/cal.cpp` rejoue ces essais dans le modèle (`cal.sh ",miss=10,push=3,st=42"`).
+
+| essai, ms | vrai CT60 | attend tout | attend l'écriture en cours | chaque écriture bloque |
+|---|---|---|---|---|
+| conversion 640x480 vers l'écran (st=56) | 66,9 | 60,7 | 48 | 62 [estimation] |
+| copie 300 Ko vers l'écran (st=56) | 53,5 | 51,3 | 48 | 52 [estimation] |
+| conversion du jeu, part de l'écran (G - H, st=42) | 4,1 | 5,1 | 5,1 | 6,6 |
+
+- La première ligne exclut la simple attente de l'écriture en cours, la troisième exclut le blocage : le calcul continue pendant les écritures, une lecture
+  hors cache attend qu'elles soient toutes finies. C'est l'hypothèse du modèle depuis le début.
+- Un long écrit en ST-RAM coûte 42 cycles dans STOVL et 56 en 640x480 256 couleurs : le Videl prend le reste. Notre
+  écran 320 points 256 couleurs lit 320 octets par ligne : 42 est le plus probable [HYPOTHÈSE], le modèle comptait 56.
+- Avec miss=10, push=3, st=42 : 8,8 ms par image en moyenne au lieu de 10,2, sans logique ni son. Mais la conversion vers la
+  Fast-RAM (H) sort à 13,6 ms contre 18,0 en vrai, et la conversion 640x480 9 % trop vite : compter jusqu'à 25 % de plus.

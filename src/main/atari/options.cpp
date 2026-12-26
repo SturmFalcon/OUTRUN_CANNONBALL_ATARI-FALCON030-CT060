@@ -138,6 +138,9 @@ void atari_load_options(const char* filename)
     // filename is "outrun.ini" (see main_atari.cpp) - already 8.3-safe (6+3 characters), so
     // freemint=0 (see below) is reachable without FreeMiNT even for this file, no fallback name
     // needed.
+#ifdef C2PBLOC
+    atari_opt.read_ahead = 4;
+#endif
     FILE* f = fopen(filename, "r");
     if (!f)
     {
